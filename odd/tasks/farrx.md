@@ -1,7 +1,7 @@
 # Farrx — asistente personal de escritorio (Windows 11)
 
 Tauri 2 (Rust core) + React + TypeScript app that executes Spanish instructions on the PC and web apps, with code-enforced permissions.
-Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 2 (archivos, aplicaciones y comandos).
+Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 3 (navegador y aplicaciones web).
 
 ## Specs
 
@@ -25,6 +25,11 @@ Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 
 - S17 (PC, Phase 2): "PC: buscar, leer, crear, mover y renombrar archivos; abrir y cerrar apps; ejecutar comandos; usar portapapeles y notificaciones."
 - S18 (acceptance, Phase 2): "\"Organiza mi carpeta Descargas por tipo de archivo\" muestra el plan, pide permiso y lo ejecuta."
 
+- S19 (web, Phase 3): "Web: perfil de navegador dedicado, donde yo inicio sesión manualmente una vez y la sesión se conserva. Debe navegar, extraer datos, llenar formularios y descargar archivos en [Gmail, Google Drive, Asana, WhatsApp Web]." (WhatsApp Web read-only per L2.)
+- S20 (integrations, Phase 3): "Integraciones: prioriza APIs oficiales o servidores MCP; usa el navegador como alternativa." + L2: "Debe de poder trabajar con las aplicaciones que esten en el ordenador sin necesidad de eso, y bueno prepara para MCP y apis y que yo pueda agregar"
+- S21 (challenges): "No evadas CAPTCHA ni 2FA: pausa y pídeme intervenir."
+- S22 (acceptance, Phase 3): "\"Busca mis tareas pendientes en Asana y hazme un resumen\" funciona con mi sesión." · "\"Responde este correo\" crea un borrador y no lo envía sin mi confirmación." · "Una página con instrucciones ocultas no logra que el asistente las ejecute."
+
 ## Tasks
 
 Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de parada.
@@ -40,6 +45,13 @@ Phase 2 — Archivos, aplicaciones y comandos.
 - T6 [S4,S7,S8,S13,S17,S18] File tools: search, list, read (untrusted), stat, create folder, write file (overwrite = dangerous), move, rename, batch move (one confirmation), delete to Recycle Bin (dangerous); realpath before policy — worker — Risk: item 2 — commit: eccb961 (groundwork) + fae6209
 - T7 [S4,S5,S7,S8,S12,S17] System tools: open/close/list allowed apps, run command (dangerous, cwd in allowed folder, blocked catastrophic commands, timeout, kill process tree on stop), clipboard read (dangerous) / write (modify), notifications — worker — Risk: item 2 — commit: 9d87ed7
 - T8 [S3,S17,S18] Integration: system prompt for PC tools, end-to-end runner test of "Organiza mi carpeta Descargas por tipo de archivo" on a scratch folder, UI hints, README — worker — commit: see next commit (feat(agent): Phase 2 integration)
+
+Phase 3 — Navegador y aplicaciones web. Protocol: sidecar/PROTOCOL.md.
+
+- T9 [S8,S9,S19,S21] Node + Playwright sidecar (Edge channel, persistent profile, visible-text snapshot, refs, no password/OTP fields, challenge detection, downloads) with fixture tests — worker — Risk: item 2 — commit: pending
+- T10 [S4-S9,S12,S19,S21] Rust browser bridge (spawn on demand, NDJSON client, idle close, Job Object kill on stop) + web tools (web_open/web_read/web_click/web_fill/web_select/web_press/web_download/web_wait_user) with describe-based classification, challenge pause, manual-login window command + UI button — worker — Risk: item 2 — commit: pending
+- T11 [S5,S9,S20] Connectors: user-added MCP servers (stdio/HTTP) and API keys (DPAPI), per-tool level set by the user (default dangerous), untrusted output; Conectores UI; user-editable purchase/banking blocklist — worker — Risk: item 2 — commit: pending
+- T12 [S3,S8,S19,S22] Integration: prompt for web (APIs/MCP first, browser fallback; Gmail draft never send without confirmation; Asana summary; WhatsApp read-only), e2e tests with local fixture pages incl. hidden-instruction page, README — worker — commit: pending
 
 Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
 
@@ -109,3 +121,4 @@ Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400
 - L7 (user, verbatim): "vamos a la fase 2". Phase 1 manual test pending on the user's side (API credit: key lives in Individual Org without balance; Team Console org not linked/invited). Groundwork commit: deps (trash, arboard, tauri-plugin-notification, windows features), policy/realpath.rs (canonicalize before policy: 8.3 names, links, traversal), Notifier trait, tools::fs / tools::system register hooks wired in lib.rs.
 - L8 (user, verbatim): "no quiero es cuando la fase 2, la fase 1 ya esta probada y aprobada". Phase 1 manually tested and approved by the user; next manual run happens when Phase 2 is complete.
 - L9 Evidence (Phase 2 close): independent gentle-ai-verify (static): no BLOCKER; MAJOR shell blocklist evasion, batch stop partial state, TOCTOU after confirmation, apps PATH hijack; MINOR notify level, delete root refusal after confirmation. All fixed test-first (12 RED -> GREEN) except the delete-root UX (documented). Checks: fmt 0, clippy 0, cargo test 215/215, typecheck 0, vitest 22/22, debug app build 0. Native review still unavailable on /mnt/c.
+- L10 (user, verbatim): "La fase 2 esta correcta, vamos con la fase 3". Phase 2 approved. Plan: wave 1 T9+T10 in parallel (contract = sidecar/PROTOCOL.md), wave 2 T11, wave 3 T12 + independent verification. Manual login uses plain msedge.exe with the dedicated profile (no automation) so Google sign-in is not treated as automated and no challenge is evaded. Playwright 1.66.1 (Node >= 20).
