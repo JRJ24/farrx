@@ -40,6 +40,8 @@ export function SettingsPage({ settings, onSettings }: Props) {
   const [shortcuts, setShortcuts] = useState<ShortcutStatus | null>(null);
   const [pinned, setPinned] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginOpened, setLoginOpened] = useState(false);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -97,6 +99,17 @@ export function SettingsPage({ settings, onSettings }: Props) {
       setPinned(v);
     } catch (e) {
       setPinError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function openLogin() {
+    setLoginError(null);
+    setLoginOpened(false);
+    try {
+      await call('browser_open_login', {});
+      setLoginOpened(true);
+    } catch (e) {
+      setLoginError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -196,6 +209,19 @@ export function SettingsPage({ settings, onSettings }: Props) {
         </label>
         <p className="text-xs text-zinc-500 dark:text-zinc-400">Solo aplica a esta sesión.</p>
         {pinError && <Alert>{pinError}</Alert>}
+      </Section>
+
+      <Section title="Navegador">
+        <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          Farrx usa un perfil de navegador propio. Inicia sesión una vez y la sesión se conserva en ese perfil.
+          Farrx nunca ve tus contraseñas: escribes tú en la ventana de Edge. Cierra esa ventana cuando termines;
+          mientras esté abierta, Farrx no puede usar el navegador.
+        </p>
+        <button type="button" className={btnSecondary} onClick={() => void openLogin()}>
+          Iniciar sesión en mis cuentas (Gmail, Drive, Asana, WhatsApp)
+        </button>
+        {loginOpened && <p className="mt-2 text-xs">Ventana abierta. Inicia sesión y ciérrala al terminar.</p>}
+        {loginError && <div className="mt-2"><Alert>{loginError}</Alert></div>}
       </Section>
 
       <Section title="Atajos globales">

@@ -39,6 +39,8 @@ export interface Commands {
   window_set_pinned: { args: { pinned: boolean }; result: null };
   /** Native folder picker; null when cancelled. */
   dialog_pick_folder: { args: Record<string, never>; result: string | null };
+  /** Opens plain Edge on the Farrx profile for manual sign-in (no automation). `url` defaults to Google accounts. */
+  browser_open_login: { args: { url?: string }; result: null };
 }
 
 export type CommandName = keyof Commands;
@@ -59,4 +61,5 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'app_shortcut_status',
   'window_set_pinned',
   'dialog_pick_folder',
+  'browser_open_login',
 ];

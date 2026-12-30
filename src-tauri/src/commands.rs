@@ -1,4 +1,4 @@
-//! The 16 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
+//! The 17 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
 //! its input and returns `Result<T, String>` with a Spanish message on error.
 
 use std::sync::{Arc, Mutex};
@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::agent::AgentRunner;
+use crate::browser::BrowserBridge;
 use crate::confirm::ConfirmationBroker;
 use crate::secrets::SecretStore;
 use crate::shortcuts;
@@ -16,7 +17,7 @@ use crate::storage::{AuditRepo, ConversationsRepo, SettingsRepo};
 use crate::types::*;
 use crate::validation::*;
 
-pub const COMMANDS: [&str; 16] = [
+pub const COMMANDS: [&str; 17] = [
     "chat_send",
     "chat_list_conversations",
     "chat_get_messages",
@@ -33,6 +34,7 @@ pub const COMMANDS: [&str; 16] = [
     "app_shortcut_status",
     "window_set_pinned",
     "dialog_pick_folder",
+    "browser_open_login",
 ];
 
 pub struct AppState {
@@ -42,6 +44,7 @@ pub struct AppState {
     pub audit: AuditRepo,
     pub conversations: ConversationsRepo,
     pub secrets: Arc<SecretStore>,
+    pub browser: Arc<BrowserBridge>,
     pub shortcut_status: Mutex<ShortcutStatus>,
 }
 
@@ -103,6 +106,7 @@ pub fn chat_delete_conversation(
 #[tauri::command]
 pub fn agent_stop(state: State<'_, AppState>) -> Result<(), String> {
     state.runner.stop();
+    state.browser.kill();
     Ok(())
 }
 
@@ -210,6 +214,23 @@ pub async fn dialog_pick_folder(app: AppHandle) -> Result<Option<String>, String
             .await
             .map_err(|_| "No se pudo abrir el selector de carpetas.".to_string())?;
     Ok(picked.map(|p| p.to_string()))
+}
+
+/// Opens plain Edge on the dedicated profile so the user can sign in by hand (S19).
+/// Farrx never sees passwords: the window has no automation attached.
+#[tauri::command]
+pub async fn browser_open_login(
+    state: State<'_, AppState>,
+    url: Option<String>,
+) -> Result<(), String> {
+    if url.as_ref().is_some_and(|u| u.chars().count() > 2000) {
+        return Err("La dirección es demasiado larga (máximo 2000 caracteres).".into());
+    }
+    state
+        .browser
+        .open_login(url)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

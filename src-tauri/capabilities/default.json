@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permisos mínimos de la ventana principal: eventos y los 16 comandos de Farrx. Sin shell, sistema de archivos ni HTTP.",
+  "description": "Permisos mínimos de la ventana principal: eventos y los 17 comandos de Farrx. Sin shell, sistema de archivos ni HTTP.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -21,6 +21,7 @@
     "allow-secrets-clear-api-key",
     "allow-app-shortcut-status",
     "allow-window-set-pinned",
-    "allow-dialog-pick-folder"
+    "allow-dialog-pick-folder",
+    "allow-browser-open-login"
   ]
 }

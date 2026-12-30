@@ -1,0 +1,311 @@
+//! Bridge tests against `testdata/fake_sidecar.cjs` (a scripted stand-in for the real sidecar).
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+
+pub(crate) fn testdata(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("browser")
+        .join("testdata")
+        .join(name)
+}
+
+/// Scratch directory under the system temp dir, removed on drop.
+pub(crate) struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new() -> Self {
+        let p = std::env::temp_dir().join(format!("farrx-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) fn fake_config(dir: &Path) -> BridgeConfig {
+    let mut c = BridgeConfig::new(dir.join("profile"), dir.join("downloads"));
+    c.sidecar = Some(testdata("fake_sidecar.cjs"));
+    c.node = Some(std::env::var("FARRX_NODE").unwrap_or_else(|_| "node".into()));
+    c
+}
+
+pub(crate) fn alive(pid: u32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+}
+
+async fn gone(pid: u32) -> bool {
+    for _ in 0..40 {
+        if !alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+fn tok() -> CancellationToken {
+    CancellationToken::new()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawns_lazily_waits_for_ready_and_answers() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    assert_eq!(b.pid().await, None, "nothing runs before the first use");
+    let r = b.call("ping", json!({}), &tok()).await.unwrap();
+    assert_eq!(r["version"], 1);
+    assert!(b.pid().await.is_some());
+    b.close().await;
+    assert_eq!(b.pid().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ready_timeout_is_reported_and_leaves_nothing_running() {
+    let dir = Scratch::new();
+    let mut c = fake_config(&dir.0);
+    c.env = vec![("FAKE_READY_DELAY".into(), "5000".into())];
+    c.ready_timeout = Duration::from_millis(400);
+    let b = BrowserBridge::new(c);
+    let e = b.call("ping", json!({}), &tok()).await.unwrap_err();
+    assert!(matches!(e, BrowserError::Timeout(_)), "{e:?}");
+    assert_eq!(b.pid().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_sidecar_and_missing_node_have_clear_spanish_errors() {
+    let dir = Scratch::new();
+    let mut c = fake_config(&dir.0);
+    c.sidecar = Some(dir.0.join("no-existe.js"));
+    let e = BrowserBridge::new(c)
+        .call("ping", json!({}), &tok())
+        .await
+        .unwrap_err();
+    assert_eq!(e, BrowserError::MissingSidecar);
+    assert_eq!(
+        e.to_string(),
+        "Falta compilar el navegador: npm --prefix sidecar run build"
+    );
+
+    let mut c = fake_config(&dir.0);
+    c.node = Some("farrx-node-que-no-existe".into());
+    let e = BrowserBridge::new(c)
+        .call("ping", json!({}), &tok())
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("Node.js"), "{e}");
+}
+
+#[test]
+fn sidecar_is_resolved_from_resources_when_present() {
+    let dir = Scratch::new();
+    let dist = dir.0.join("res").join("sidecar").join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(dist.join("index.js"), "").unwrap();
+    let mut c = fake_config(&dir.0);
+    c.sidecar = None;
+    c.resource_dir = Some(dir.0.join("res"));
+    let b = BrowserBridge::new(c);
+    if std::env::var_os("FARRX_SIDECAR").is_none() {
+        assert_eq!(b.resolve_sidecar().unwrap(), dist.join("index.js"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn error_replies_map_to_remote_errors_and_keep_the_session() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    b.call("open", json!({"url": "https://app.asana.com/home"}), &tok())
+        .await
+        .unwrap();
+    let pid = b.pid().await;
+    let e = b
+        .call("describe", json!({"ref": "zz"}), &tok())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e,
+        BrowserError::Remote {
+            code: "not_found".into(),
+            message: "Elemento no encontrado.".into()
+        }
+    );
+    assert!(e.to_string().contains("web_read"), "{e}");
+    assert_eq!(b.pid().await, pid, "a remote error does not restart");
+    let p = page_of(&b.call("snapshot", json!({}), &tok()).await.unwrap()).unwrap();
+    assert_eq!(p.url, "https://app.asana.com/home");
+    assert_eq!(p.challenge, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn request_timeout_kills_and_the_next_call_restarts() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    let e = b
+        .call_with("__hang", json!({}), &tok(), Duration::from_millis(300))
+        .await
+        .unwrap_err();
+    assert!(matches!(e, BrowserError::Timeout(_)), "{e:?}");
+    assert_eq!(b.pid().await, None);
+    b.call("ping", json!({}), &tok()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn oversized_and_garbage_lines_are_protocol_errors() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    let e = b.call("__big", json!({}), &tok()).await.unwrap_err();
+    assert!(matches!(e, BrowserError::Protocol(_)), "{e:?}");
+    let e = b.call("__garbage", json!({}), &tok()).await.unwrap_err();
+    assert!(matches!(e, BrowserError::Protocol(_)), "{e:?}");
+    b.call("ping", json!({}), &tok()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restarts_transparently_after_a_crash() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    let first = b.pid().await.unwrap();
+    let e = b.call("__crash", json!({}), &tok()).await.unwrap_err();
+    assert_eq!(e, BrowserError::Closed);
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    let second = b.pid().await.unwrap();
+    assert_ne!(first, second);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closes_after_idle_and_reopens_on_demand() {
+    let dir = Scratch::new();
+    let mut c = fake_config(&dir.0);
+    c.idle_timeout = Duration::from_millis(250);
+    let b = BrowserBridge::new(c);
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    let pid = b.pid().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(b.pid().await, None, "idle sidecar must be closed");
+    assert!(gone(pid).await);
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    assert!(b.pid().await.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellation_kills_the_whole_tree_quickly() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    let r = b.call("__spawn_child", json!({}), &tok()).await.unwrap();
+    let child = r["pid"].as_u64().unwrap() as u32;
+    let sidecar = b.pid().await.unwrap();
+    assert!(alive(child) && alive(sidecar));
+
+    let cancel = tok();
+    let c2 = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        c2.cancel();
+    });
+    let start = Instant::now();
+    let e = b.call("__hang", json!({}), &cancel).await.unwrap_err();
+    assert_eq!(e, BrowserError::Cancelled);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(gone(sidecar).await, "sidecar still running");
+    assert!(gone(child).await, "grandchild still running");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kill_from_the_stop_button_interrupts_a_running_call() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    let sidecar = b.pid().await.unwrap();
+    let b2 = b.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        b2.kill();
+    });
+    let start = Instant::now();
+    let e = b.call("__hang", json!({}), &tok()).await.unwrap_err();
+    assert!(
+        matches!(e, BrowserError::Closed | BrowserError::Cancelled),
+        "{e:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(gone(sidecar).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_token_never_starts_the_browser() {
+    let dir = Scratch::new();
+    let b = BrowserBridge::new(fake_config(&dir.0));
+    let c = tok();
+    c.cancel();
+    let e = b.call("ping", json!({}), &c).await.unwrap_err();
+    assert_eq!(e, BrowserError::Cancelled);
+    assert_eq!(b.pid().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_window_closes_the_sidecar_blocks_calls_and_has_no_automation_flags() {
+    let dir = Scratch::new();
+    let out = dir.0.join("edge-args.txt");
+    let mut c = fake_config(&dir.0);
+    c.edge_path = Some(testdata("fake_edge.cmd"));
+    c.env = vec![("FAKE_EDGE_OUT".into(), out.display().to_string())];
+    let b = BrowserBridge::new(c);
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    let sidecar = b.pid().await.unwrap();
+
+    assert!(b
+        .open_login(Some("javascript:alert(1)".into()))
+        .await
+        .is_err());
+    assert!(!b.login_open());
+
+    b.open_login(None).await.unwrap();
+    assert!(b.login_open());
+    assert_eq!(b.pid().await, None, "the sidecar must be closed first");
+    assert!(gone(sidecar).await);
+    let e = b.call("ping", json!({}), &tok()).await.unwrap_err();
+    assert_eq!(e, BrowserError::LoginOpen);
+    assert_eq!(
+        e.to_string(),
+        "Cierra la ventana de inicio de sesión del navegador para continuar."
+    );
+    for _ in 0..40 {
+        if out.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let args = std::fs::read_to_string(&out).unwrap();
+    assert!(args.contains("--user-data-dir="), "{args}");
+    assert!(
+        args.contains("browser-profile") || args.contains("profile"),
+        "{args}"
+    );
+    assert!(args.contains("https://accounts.google.com"), "{args}");
+    assert!(!args.contains("remote-debugging") && !args.contains("--enable-automation"));
+
+    // The user closes the window: tools work again.
+    b.close_login();
+    assert!(!b.login_open());
+    b.call("ping", json!({}), &tok()).await.unwrap();
+}

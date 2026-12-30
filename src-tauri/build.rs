@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "app_shortcut_status",
     "window_set_pinned",
     "dialog_pick_folder",
+    "browser_open_login",
 ];
 
 fn main() {

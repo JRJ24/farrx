@@ -1,6 +1,7 @@
 //! Farrx core: agent, policy, storage and the Tauri shell.
 
 pub mod agent;
+pub mod browser;
 pub mod commands;
 pub mod confirm;
 pub mod emitter;
@@ -20,6 +21,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter as _, Manager, WebviewWindowBuilder, WindowEvent};
 
 use agent::{AgentRunner, RunnerDeps};
+use browser::{BridgeConfig, BrowserBridge};
 use commands::AppState;
 use confirm::ConfirmationBroker;
 use emitter::Emitter;
@@ -107,6 +109,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             });
         })),
     );
+    let browser = BrowserBridge::new(BridgeConfig::for_app(
+        &data_dir,
+        app.path().resource_dir().ok(),
+    ));
     let secret_store = Arc::new(SecretStore::new(data_dir));
     let credential_source = {
         let store = secret_store.clone();
@@ -117,7 +123,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let conversations = ConversationsRepo::new(db);
     let runner = AgentRunner::new(RunnerDeps {
         provider: Arc::new(AnthropicProvider::new(credential_source)),
-        registry: Arc::new(build_registry(&handle)?),
+        registry: Arc::new(build_registry(&handle, browser.clone())?),
         broker: broker.clone(),
         emitter,
         settings: settings.clone(),
@@ -132,6 +138,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         audit,
         conversations,
         secrets: secret_store,
+        browser,
         shortcut_status: Mutex::new(ShortcutStatus {
             toggle_window: false,
             stop_all: false,
@@ -189,6 +196,7 @@ pub fn run() {
             commands::app_shortcut_status,
             commands::window_set_pinned,
             commands::dialog_pick_folder,
+            commands::browser_open_login,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Farrx");
@@ -211,10 +219,14 @@ impl tools::Notifier for TauriNotifier {
 }
 
 /// All tools the agent may use. Unknown names never execute (registry).
-fn build_registry(handle: &tauri::AppHandle) -> Result<ToolRegistry, String> {
+fn build_registry(
+    handle: &tauri::AppHandle,
+    browser: Arc<BrowserBridge>,
+) -> Result<ToolRegistry, String> {
     let mut registry = ToolRegistry::with_agent_tools();
     tools::fs::register(&mut registry)?;
     tools::system::register(&mut registry, Arc::new(TauriNotifier(handle.clone())))?;
+    tools::web::register(&mut registry, browser)?;
     Ok(registry)
 }
 

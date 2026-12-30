@@ -5,6 +5,7 @@ pub mod agent_tools;
 pub mod fs;
 pub mod registry;
 pub mod system;
+pub mod web;
 
 use std::sync::{Arc, Mutex};
 
