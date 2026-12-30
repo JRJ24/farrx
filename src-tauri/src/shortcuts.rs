@@ -27,10 +27,9 @@ pub fn show_window(app: &AppHandle) {
 
 /// Kill switch: also used by the tray menu "Detener todo".
 pub fn stop_all(app: &AppHandle) {
-    // Same as the UI stop button: cancel the task and kill the browser at once (S12).
-    let state = app.state::<AppState>();
-    state.runner.stop();
-    state.browser.kill();
+    // Same as the UI stop button: cancel the task (chat or routine), clear the routine queue
+    // and kill the browser at once (S12).
+    app.state::<AppState>().stop_everything();
 }
 
 fn register(app: &AppHandle, accelerator: &str, action: fn(&AppHandle)) -> bool {

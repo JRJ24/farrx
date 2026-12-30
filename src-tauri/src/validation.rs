@@ -70,9 +70,38 @@ pub fn validate_tool_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// Id of a memory (positive integer assigned by the database).
+pub fn validate_memory_id(id: i64) -> Result<(), String> {
+    if id >= 1 {
+        Ok(())
+    } else {
+        Err("Identificador de memoria no válido.".into())
+    }
+}
+
+/// How many history entries of a routine may be requested.
+pub fn validate_history_limit(limit: i64) -> Result<(), String> {
+    if (1..=100).contains(&limit) {
+        Ok(())
+    } else {
+        Err("El límite debe estar entre 1 y 100.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_ids_and_history_limits() {
+        assert!(validate_memory_id(1).is_ok());
+        assert!(validate_memory_id(0).is_err());
+        assert!(validate_memory_id(-3).is_err());
+        assert!(validate_history_limit(1).is_ok());
+        assert!(validate_history_limit(100).is_ok());
+        assert!(validate_history_limit(0).is_err());
+        assert!(validate_history_limit(101).is_err());
+    }
 
     #[test]
     fn connector_names_are_validated() {

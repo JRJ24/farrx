@@ -13,4 +13,4 @@ mod runner_tests;
 pub(crate) mod testing;
 pub mod untrusted;
 
-pub use runner::{AgentRunner, RunnerDeps, StartedTask};
+pub use runner::{AgentRunner, RunnerDeps, StartedTask, TaskOutcome};

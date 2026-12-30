@@ -4,12 +4,16 @@ pub mod audit;
 pub mod connectors;
 pub mod conversations;
 pub mod db;
+pub mod memories;
+pub mod routines;
 pub mod settings;
 
 pub use audit::{AuditInput, AuditRepo};
 pub use connectors::ConnectorStore;
 pub use conversations::ConversationsRepo;
 pub use db::{now_iso, open_database, open_memory, Db};
+pub use memories::MemoryRepo;
+pub use routines::RoutinesRepo;
 pub use settings::{SettingsPatch, SettingsRepo};
 
 #[derive(Debug, thiserror::Error)]

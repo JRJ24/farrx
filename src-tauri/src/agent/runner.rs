@@ -1,10 +1,10 @@
 //! AgentRunner (S3, S8, S11, S12): runs one task at a time through the tool-calling loop.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tokio_util::sync::CancellationToken;
 
-use super::prompt::system_prompt;
+use super::prompt::system_prompt_with_memories;
 use super::redact::redact;
 use super::untrusted::wrap_untrusted;
 use crate::confirm::{ConfirmationBroker, NewConfirmation};
@@ -15,7 +15,7 @@ use crate::llm::{
     LlmStopReason,
 };
 use crate::policy::{evaluate_policy, Decision, PolicyRequest};
-use crate::storage::{now_iso, AuditInput, AuditRepo, ConversationsRepo, SettingsRepo};
+use crate::storage::{now_iso, AuditInput, AuditRepo, ConversationsRepo, MemoryRepo, SettingsRepo};
 use crate::tools::{Control, PlanHandle, ToolCtx, ToolRegistry, ToolResult};
 use crate::types::{AgentEvent, AuditDecision, NewEgress, Settings, TaskStatus, ToolEventStatus};
 
@@ -47,7 +47,12 @@ struct Active {
 pub struct AgentRunner {
     deps: RunnerDeps,
     active: Mutex<Option<Active>>,
+    /// The user's memories for the system prompt (S24). Set once at startup.
+    memories: OnceLock<MemoryRepo>,
 }
+
+/// The result of a task started with [`AgentRunner::start_observed`].
+pub type TaskOutcome = (TaskStatus, String);
 
 /// How a single tool call ended (drives the consecutive-failure counter).
 #[derive(Debug, PartialEq, Eq)]
@@ -92,7 +97,13 @@ impl AgentRunner {
         Arc::new(Self {
             deps,
             active: Mutex::new(None),
+            memories: OnceLock::new(),
         })
+    }
+
+    /// Makes the user's memories part of every task's system prompt. Only the first call counts.
+    pub fn set_memories(&self, repo: MemoryRepo) {
+        let _ = self.memories.set(repo);
     }
 
     fn active(&self) -> std::sync::MutexGuard<'_, Option<Active>> {
@@ -116,6 +127,28 @@ impl AgentRunner {
         self: &Arc<Self>,
         conversation_id: Option<String>,
         text: &str,
+    ) -> Result<StartedTask, String> {
+        self.start_inner(conversation_id, text, None)
+    }
+
+    /// Like [`start`](Self::start), and also reports how the task ended (used by routines,
+    /// which run through exactly the same loop, policy and confirmations as a chat task).
+    /// The runner is free again when the outcome arrives.
+    pub fn start_observed(
+        self: &Arc<Self>,
+        conversation_id: Option<String>,
+        text: &str,
+    ) -> Result<(StartedTask, tokio::sync::oneshot::Receiver<TaskOutcome>), String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let started = self.start_inner(conversation_id, text, Some(tx))?;
+        Ok((started, rx))
+    }
+
+    fn start_inner(
+        self: &Arc<Self>,
+        conversation_id: Option<String>,
+        text: &str,
+        done: Option<tokio::sync::oneshot::Sender<TaskOutcome>>,
     ) -> Result<StartedTask, String> {
         let text = text.trim();
         let mut slot = self.active();
@@ -189,8 +222,11 @@ impl AgentRunner {
             this.deps.emitter.emit(AgentEvent::TaskFinished {
                 task_id: tid,
                 status,
-                message,
+                message: message.clone(),
             });
+            if let Some(done) = done {
+                let _ = done.send((status, message));
+            }
         });
         Ok(StartedTask {
             task_id,
@@ -233,7 +269,13 @@ impl AgentRunner {
             Ok(m) => m,
             Err(e) => return (TaskStatus::Failed, e.to_string()),
         };
-        let system = system_prompt();
+        // Memories are read per task so edits in the Memoria screen apply to the next task.
+        let memories = self
+            .memories
+            .get()
+            .and_then(|m| m.list().ok())
+            .unwrap_or_default();
+        let system = system_prompt_with_memories(&memories);
         // Connector tools can change between tasks (S20): every task gets its own snapshot.
         // Connecting may take a while, so Stop must work here too.
         let registry = tokio::select! {

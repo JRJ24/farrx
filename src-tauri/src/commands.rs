@@ -1,4 +1,4 @@
-//! The 23 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
+//! The 32 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
 //! its input and returns `Result<T, String>` with a Spanish message on error.
 
 use std::sync::{Arc, Mutex};
@@ -12,13 +12,15 @@ use crate::agent::AgentRunner;
 use crate::browser::BrowserBridge;
 use crate::confirm::ConfirmationBroker;
 use crate::connectors::{ConnectorInput, ConnectorManager, ConnectorView, ToolView};
+use crate::routines::scheduler::RunNowResult;
+use crate::routines::{RoutineInput, RoutineService, Scheduler};
 use crate::secrets::SecretStore;
 use crate::shortcuts;
-use crate::storage::{AuditRepo, ConversationsRepo, SettingsRepo};
+use crate::storage::{AuditRepo, ConversationsRepo, MemoryRepo, SettingsRepo};
 use crate::types::*;
 use crate::validation::*;
 
-pub const COMMANDS: [&str; 23] = [
+pub const COMMANDS: [&str; 32] = [
     "chat_send",
     "chat_list_conversations",
     "chat_get_messages",
@@ -42,6 +44,15 @@ pub const COMMANDS: [&str; 23] = [
     "connectors_set_secret",
     "connectors_test",
     "connectors_set_tool_level",
+    "routines_list",
+    "routines_save",
+    "routines_delete",
+    "routines_set_enabled",
+    "routines_run_now",
+    "routines_history",
+    "memory_list",
+    "memory_save",
+    "memory_delete",
 ];
 
 pub struct AppState {
@@ -53,7 +64,20 @@ pub struct AppState {
     pub secrets: Arc<SecretStore>,
     pub browser: Arc<BrowserBridge>,
     pub connectors: Arc<ConnectorManager>,
+    pub routines: RoutineService,
+    pub scheduler: Arc<Scheduler>,
+    pub memories: MemoryRepo,
     pub shortcut_status: Mutex<ShortcutStatus>,
+}
+
+impl AppState {
+    /// The kill switch (S12): drops the routines that are waiting, stops the running task
+    /// (chat or routine) and kills the browser. Same for the button, the shortcut and the tray.
+    pub fn stop_everything(&self) {
+        self.scheduler.clear_queue();
+        self.runner.stop();
+        self.browser.kill();
+    }
 }
 
 #[derive(Serialize)]
@@ -113,8 +137,7 @@ pub fn chat_delete_conversation(
 
 #[tauri::command]
 pub fn agent_stop(state: State<'_, AppState>) -> Result<(), String> {
-    state.runner.stop();
-    state.browser.kill();
+    state.stop_everything();
     Ok(())
 }
 
@@ -166,6 +189,15 @@ pub fn settings_update(
 ) -> Result<Settings, String> {
     let before = state.settings.get();
     let updated = state.settings.update(patch).map_err(|e| e.to_string())?;
+    if updated.start_with_windows != before.start_with_windows {
+        // The system entry must follow the setting; if it cannot, the setting goes back.
+        if let Err(e) = crate::apply_autostart(&app, updated.start_with_windows) {
+            let _ = state
+                .settings
+                .update(serde_json::json!({"startWithWindows": before.start_with_windows}));
+            return Err(e);
+        }
+    }
     if updated.shortcuts != before.shortcuts {
         let status = shortcuts::register_shortcuts(&app, &updated.shortcuts);
         *state
@@ -298,6 +330,95 @@ pub fn connectors_set_tool_level(
     validate_uuid(&id)?;
     validate_tool_name(&tool)?;
     state.connectors.set_tool_level(&id, &tool, level)
+}
+
+// ---------------------------------------------------------------- routines (S23)
+// Only the user manages routines (the agent can only create and list them).
+
+#[tauri::command]
+pub fn routines_list(state: State<'_, AppState>) -> Result<Vec<Routine>, String> {
+    state.routines.list()
+}
+
+/// Create (no id) or edit (id). Validated in Rust, including the schedule.
+#[tauri::command]
+pub fn routines_save(state: State<'_, AppState>, input: Value) -> Result<Routine, String> {
+    let input: RoutineInput = serde_json::from_value(input).map_err(|_| {
+        "Rutina no válida: hay un campo desconocido, falta alguno o tiene un tipo incorrecto."
+            .to_string()
+    })?;
+    state.routines.save(input)
+}
+
+#[tauri::command]
+pub fn routines_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    validate_uuid(&id)?;
+    state.routines.delete(&id)
+}
+
+#[tauri::command]
+pub fn routines_set_enabled(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<Routine, String> {
+    validate_uuid(&id)?;
+    state.routines.set_enabled(&id, enabled)
+}
+
+/// Async because starting a task needs the runtime.
+#[tauri::command]
+pub async fn routines_run_now(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<RunNowResult, String> {
+    validate_uuid(&id)?;
+    state.scheduler.run_now(&id)
+}
+
+#[tauri::command]
+pub fn routines_history(
+    state: State<'_, AppState>,
+    id: String,
+    limit: i64,
+) -> Result<Vec<RoutineRun>, String> {
+    validate_uuid(&id)?;
+    validate_history_limit(limit)?;
+    state.routines.history(&id, limit)
+}
+
+// ------------------------------------------------------------------ memory (S24)
+
+#[tauri::command]
+pub fn memory_list(state: State<'_, AppState>) -> Result<Vec<MemoryItem>, String> {
+    state.memories.list().map_err(|e| e.to_string())
+}
+
+/// Adds a memory (no id) or edits one (id). Passwords, keys and card numbers are refused.
+#[tauri::command]
+pub fn memory_save(
+    state: State<'_, AppState>,
+    id: Option<i64>,
+    text: String,
+) -> Result<MemoryItem, String> {
+    match id {
+        Some(id) => {
+            validate_memory_id(id)?;
+            state.memories.update(id, &text)
+        }
+        None => state.memories.add(&text, MemorySource::User),
+    }
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn memory_delete(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    validate_memory_id(id)?;
+    if state.memories.delete(id).map_err(|e| e.to_string())? {
+        Ok(())
+    } else {
+        Err("Esa memoria no existe.".into())
+    }
 }
 
 #[cfg(test)]

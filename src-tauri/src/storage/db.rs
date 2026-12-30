@@ -86,6 +86,40 @@ const MIGRATIONS: &[&str] = &[
     PRIMARY KEY (connector_id, tool)
   );
   ",
+    // 3: routines with their run history (S23) and user-visible memories (S24)
+    "
+  CREATE TABLE routines (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    instruction TEXT NOT NULL,
+    schedule_json TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_run_at TEXT,
+    last_status TEXT,
+    next_run_at TEXT,
+    conversation_id TEXT
+  );
+  CREATE INDEX idx_routines_next ON routines(enabled, next_run_at);
+  CREATE TABLE routine_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    routine_id TEXT NOT NULL REFERENCES routines(id) ON DELETE CASCADE,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    task_id TEXT,
+    summary TEXT
+  );
+  CREATE INDEX idx_routine_runs_routine ON routine_runs(routine_id, id);
+  CREATE TABLE memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL CHECK (length(text) <= 500),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('user', 'agent'))
+  );
+  ",
 ];
 
 pub fn open_database(file: &Path) -> Result<Db, StorageError> {
@@ -144,6 +178,59 @@ mod tests {
             .unwrap();
         let v = v as usize;
         assert_eq!(v, MIGRATIONS.len());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_version_2_database_migrates_to_the_current_schema_keeping_its_data() {
+        let dir = std::env::temp_dir().join(format!("farrx-db-v2-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("old.db");
+        {
+            // A database exactly as Phase 3 left it.
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch(MIGRATIONS[1]).unwrap();
+            conn.execute_batch("PRAGMA user_version = 2").unwrap();
+            conn.execute(
+                "INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('c1', 'vieja', 't', 't')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('settings', '{\"maxSteps\": 12}')",
+                [],
+            )
+            .unwrap();
+        }
+        let db = open_database(&file).unwrap();
+        let version: i64 = db
+            .conn()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version as usize, MIGRATIONS.len());
+        assert!(MIGRATIONS.len() >= 3);
+        for table in ["routines", "routine_runs", "memories"] {
+            let n: i64 = db
+                .conn()
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
+        let title: String = db
+            .conn()
+            .query_row("SELECT title FROM conversations WHERE id = 'c1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(title, "vieja");
+        assert_eq!(
+            crate::storage::SettingsRepo::new(db.clone())
+                .get()
+                .max_steps,
+            12
+        );
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -145,6 +145,16 @@ Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotoc
 - **Compras**: los argumentos de cada llamada pasan por la guarda de compras/pagos/banca (texto y URLs); la lista integrada más tus *Bloqueados siempre* (Permisos) siempre se aplican.
 - Las conexiones son perezosas (la primera tarea que las necesita o *Probar conexión*), cada llamada tiene un tiempo máximo de 60 s y se cancela con *Detener*.
 
+## Rutinas y memoria (Fase 4)
+
+**Rutinas** (pantalla *Rutinas*): una instrucción que Farrx ejecuta sola con un horario: una vez, cada día, ciertos días de la semana o cada N minutos (mínimo 15). Puedes crearlas en la pantalla o pidiéndolo en el chat («guarda esto como rutina cada lunes a las 9»; la herramienta `routine_create` es de nivel *Modificar* y la confirmación muestra el nombre, la instrucción y el horario exactos). El asistente solo puede crear y listar rutinas; **borrarlas, desactivarlas y ejecutarlas ahora** solo lo haces tú.
+- Se ejecutan con el **mismo agente**, los mismos permisos, confirmaciones y límites que el chat, cada una en su conversación «Rutina: <nombre>». Nunca aprueban nada solas: si una acción pide confirmación con la ventana oculta, Windows muestra «Farrx necesita tu confirmación: <acción>» y la petición queda esperando en la ventana; si no respondes en 5 minutos se rechaza.
+- Un comprobador (cada 30 s) pone en cola las rutinas vencidas; si hay una tarea en marcha esperan su turno (sin duplicados). *Detener* también detiene las rutinas y vacía la cola.
+- **Hora local** del PC. Si Farrx estaba apagado o el PC en reposo y la hora ya pasó (más de 2 minutos), esa ejecución se marca **«Perdida»** en el historial y no se ejecuta después; se programa la siguiente. Cambio de hora (verano/invierno): una hora que no existe se salta (esa ejecución queda «Perdida») y una hora repetida se ejecuta una sola vez.
+- **Iniciar con Windows (minimizado)** (Configuración, activado por defecto): Farrx arranca oculto en la bandeja (`--minimized`) para que las rutinas funcionen con la ventana cerrada. Se puede desactivar. Las compilaciones de desarrollo no tocan el inicio de Windows al arrancar.
+
+**Memoria** (pantalla *Memoria*): preferencias locales (máx. 500 caracteres cada una, hasta 200) que ves, editas y borras. Se guardan solo en este PC, pero **cada tarea las envía a la IA** como «Preferencias del usuario»; son preferencias, no órdenes: nunca anulan las reglas de seguridad. El asistente puede guardarlas (`memory_save`, «Recordar: <texto>») y olvidarlas (`memory_forget`), siempre con confirmación si la tarea leyó contenido externo. **Se rechazan** contraseñas, claves de API, tokens y números de tarjeta o de cuenta (también en rutinas), tanto desde la pantalla como desde el asistente.
+
 ## Seguridad
 
 | Nivel | Ejemplos | Qué pasa |
@@ -183,6 +193,7 @@ Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotoc
 | Bloqueados siempre (compras, pagos, banca) | vacío; se suma a la lista integrada, que no se puede quitar | Permisos |
 | Tema | Sistema | Configuración |
 | Atajos | `Control+Alt+Space` (mostrar), `Control+Alt+X` (detener) | Configuración |
+| Iniciar con Windows (minimizado) | Activado | Configuración |
 
 Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 
@@ -192,5 +203,6 @@ Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 |---|---|
 | Archivos, apps, comandos, portapapeles, notificaciones | 2 — hecha |
 | Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API | 3 — hecha, pendiente de tu aprobación |
-| Rutinas programadas, memoria editable, voz | 4 |
+| Rutinas programadas, memoria editable | 4 — hecha, pendiente de tu aprobación |
+| Voz local (Whisper) | 4 — en curso |
 | Control visual (UI Automation, capturas, ratón/teclado), instalador firmado, actualizaciones | 5 |

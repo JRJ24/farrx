@@ -28,6 +28,7 @@ pub fn default_settings() -> Settings {
             toggle_window: "Control+Alt+Space".into(),
             stop_all: "Control+Alt+X".into(),
         },
+        start_with_windows: true,
     }
 }
 
@@ -120,6 +121,7 @@ pub struct SettingsPatch {
     pub theme: Option<ThemeMode>,
     pub confirm_screenshots: Option<bool>,
     pub shortcuts: Option<Shortcuts>,
+    pub start_with_windows: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -162,6 +164,9 @@ impl SettingsPatch {
         }
         if let Some(v) = self.shortcuts {
             s.shortcuts = v;
+        }
+        if let Some(v) = self.start_with_windows {
+            s.start_with_windows = v;
         }
         s
     }
@@ -317,6 +322,26 @@ mod tests {
             .update(json!({"maxSteps": 9, "blockedDomains": ["bad domain"]}))
             .is_err());
         assert_eq!(repo.get(), before);
+    }
+
+    #[test]
+    fn start_with_windows_defaults_on_and_old_stored_settings_get_the_default() {
+        let db = open_memory().unwrap();
+        // Settings saved before Phase 4 have no such key.
+        db.conn()
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('settings', '{\"maxSteps\": 12}')",
+                [],
+            )
+            .unwrap();
+        let repo = SettingsRepo::new(db);
+        assert!(repo.get().start_with_windows);
+        assert_eq!(repo.get().max_steps, 12);
+        let s = repo.update(json!({"startWithWindows": false})).unwrap();
+        assert!(!s.start_with_windows);
+        assert!(!repo.get().start_with_windows);
+        assert!(repo.update(json!({"startWithWindows": "si"})).is_err());
+        assert!(!repo.get().start_with_windows);
     }
 
     #[test]

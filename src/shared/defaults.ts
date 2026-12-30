@@ -16,5 +16,6 @@ export function defaultSettings(): Settings {
     theme: 'system',
     confirmScreenshots: true,
     shortcuts: { toggleWindow: 'Control+Alt+Space', stopAll: 'Control+Alt+X' },
+    startWithWindows: true,
   };
 }

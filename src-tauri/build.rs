@@ -23,6 +23,15 @@ const COMMANDS: &[&str] = &[
     "connectors_set_secret",
     "connectors_test",
     "connectors_set_tool_level",
+    "routines_list",
+    "routines_save",
+    "routines_delete",
+    "routines_set_enabled",
+    "routines_run_now",
+    "routines_history",
+    "memory_list",
+    "memory_save",
+    "memory_delete",
 ];
 
 fn main() {

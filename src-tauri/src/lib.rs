@@ -7,7 +7,9 @@ pub mod confirm;
 pub mod connectors;
 pub mod emitter;
 pub mod llm;
+pub mod memory;
 pub mod policy;
+pub mod routines;
 pub mod secrets;
 pub mod shortcuts;
 pub mod storage;
@@ -28,8 +30,14 @@ use confirm::ConfirmationBroker;
 use connectors::{ConnectorManager, ConnectorTools};
 use emitter::Emitter;
 use llm::anthropic::AnthropicProvider;
+use routines::autostart::{self, AutostartControl};
+use routines::notify::HiddenConfirmNotice;
+use routines::{RoutineService, Scheduler, SystemClock};
 use secrets::SecretStore;
-use storage::{open_database, AuditRepo, ConnectorStore, ConversationsRepo, SettingsRepo};
+use storage::{
+    open_database, AuditRepo, ConnectorStore, ConversationsRepo, MemoryRepo, RoutinesRepo,
+    SettingsRepo,
+};
 use tools::ToolRegistry;
 use types::{AgentEvent, ShortcutStatus};
 
@@ -101,8 +109,24 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let emitter: Arc<dyn Emitter> = Arc::new(TauriEmitter(handle.clone()));
     let (publish_em, resolved_em) = (emitter.clone(), emitter.clone());
+    // Routines run with the window hidden in the tray: a confirmation then raises a Windows
+    // notification. It stays pending in the window and the broker timeout still rejects it.
+    let hidden_notice = {
+        let visible_handle = handle.clone();
+        HiddenConfirmNotice::new(
+            Arc::new(TauriNotifier(handle.clone())),
+            Box::new(move || {
+                visible_handle.get_webview_window("main").is_some_and(|w| {
+                    w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                })
+            }),
+        )
+    };
     let broker = ConfirmationBroker::new(
-        Box::new(move |request| publish_em.emit(AgentEvent::ConfirmRequest { request })),
+        Box::new(move |request| {
+            hidden_notice.on_request(&request);
+            publish_em.emit(AgentEvent::ConfirmRequest { request });
+        }),
         confirm::DEFAULT_TIMEOUT,
         Some(Box::new(move |id, approved| {
             resolved_em.emit(AgentEvent::ConfirmResolved {
@@ -123,13 +147,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let settings = SettingsRepo::new(db.clone());
     let audit = AuditRepo::new(db.clone());
     let connectors = ConnectorManager::new(ConnectorStore::new(db.clone()), secret_store.clone());
-    let conversations = ConversationsRepo::new(db);
+    let conversations = ConversationsRepo::new(db.clone());
+    let memories = MemoryRepo::new(db.clone());
+    let routines = RoutineService::new(RoutinesRepo::new(db), Arc::new(SystemClock));
     let runner = AgentRunner::new(RunnerDeps {
         provider: Arc::new(AnthropicProvider::new(credential_source)),
         registry: Arc::new(build_registry(
             &handle,
             browser.clone(),
             connectors.clone(),
+            routines.clone(),
+            memories.clone(),
         )?),
         broker: broker.clone(),
         emitter,
@@ -137,6 +165,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         audit: audit.clone(),
         conversations: conversations.clone(),
     });
+    runner.set_memories(memories.clone());
+    let scheduler = Scheduler::new(routines.clone(), runner.clone(), conversations.clone());
     let initial = settings.get();
     app.manage(AppState {
         runner,
@@ -147,6 +177,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         secrets: secret_store,
         browser,
         connectors,
+        routines,
+        scheduler: scheduler.clone(),
+        memories,
         shortcut_status: Mutex::new(ShortcutStatus {
             toggle_window: false,
             stop_all: false,
@@ -160,8 +193,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .first()
         .ok_or("falta la configuración de la ventana principal")?
         .clone();
+    // Started by Windows (`--minimized`): stay in the tray until the user opens the window.
+    let minimized = autostart::launched_minimized(std::env::args());
     WebviewWindowBuilder::from_config(app.handle(), &window_config)?
         .on_navigation(is_allowed_navigation)
+        .visible(!minimized)
         .build()?;
 
     build_tray(app)?;
@@ -171,13 +207,50 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .shortcut_status
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = status;
+
+    // First run and every start: the system entry follows the setting (default: on). Debug
+    // builds leave it alone so development never registers a debug binary with Windows.
+    if !cfg!(debug_assertions) {
+        if let Err(e) = apply_autostart(&handle, initial.start_with_windows) {
+            eprintln!("{e}");
+        }
+    }
+    // Routines run from here on, with or without a visible window (S23).
+    tauri::async_runtime::spawn(scheduler.run());
     Ok(())
+}
+
+/// The system autostart entry through the Tauri plugin.
+struct TauriAutostart<'a>(&'a AppHandle);
+
+impl AutostartControl for TauriAutostart<'_> {
+    fn is_enabled(&self) -> Result<bool, String> {
+        use tauri_plugin_autostart::ManagerExt;
+        self.0.autolaunch().is_enabled().map_err(|e| e.to_string())
+    }
+    fn enable(&self) -> Result<(), String> {
+        use tauri_plugin_autostart::ManagerExt;
+        self.0.autolaunch().enable().map_err(|e| e.to_string())
+    }
+    fn disable(&self) -> Result<(), String> {
+        use tauri_plugin_autostart::ManagerExt;
+        self.0.autolaunch().disable().map_err(|e| e.to_string())
+    }
+}
+
+/// Turns "Iniciar con Windows (minimizado)" on or off.
+pub fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    autostart::apply(&TauriAutostart(app), enabled)
 }
 
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![autostart::MINIMIZED_ARG]),
+        ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(setup)
         .on_window_event(|window, event| {
@@ -211,6 +284,15 @@ pub fn run() {
             commands::connectors_set_secret,
             commands::connectors_test,
             commands::connectors_set_tool_level,
+            commands::routines_list,
+            commands::routines_save,
+            commands::routines_delete,
+            commands::routines_set_enabled,
+            commands::routines_run_now,
+            commands::routines_history,
+            commands::memory_list,
+            commands::memory_save,
+            commands::memory_delete,
         ])
         .build(tauri::generate_context!())
         .expect("error al iniciar Farrx");
@@ -244,11 +326,15 @@ fn build_registry(
     handle: &tauri::AppHandle,
     browser: Arc<BrowserBridge>,
     connectors: Arc<ConnectorManager>,
+    routines: RoutineService,
+    memories: MemoryRepo,
 ) -> Result<ToolRegistry, String> {
     let mut registry = ToolRegistry::with_agent_tools();
     tools::fs::register(&mut registry)?;
     tools::system::register(&mut registry, Arc::new(TauriNotifier(handle.clone())))?;
     tools::web::register(&mut registry, browser)?;
+    tools::routine_tools::register(&mut registry, routines)?;
+    tools::memory_tools::register(&mut registry, memories)?;
     // Connector tools appear and disappear as the user changes connectors (S20).
     registry.add_source(Arc::new(ConnectorTools(connectors)));
     Ok(registry)

@@ -29,6 +29,7 @@ export function SettingsPage({ settings, onSettings }: Props) {
   const [confirmShots, setConfirmShots] = useState(settings.confirmScreenshots);
   const [toggleKey, setToggleKey] = useState(settings.shortcuts.toggleWindow);
   const [stopKey, setStopKey] = useState(settings.shortcuts.stopAll);
+  const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,6 +65,7 @@ export function SettingsPage({ settings, onSettings }: Props) {
     setConfirmShots(settings.confirmScreenshots);
     setToggleKey(settings.shortcuts.toggleWindow);
     setStopKey(settings.shortcuts.stopAll);
+    setStartWithWindows(settings.startWithWindows);
   }, [settings]);
 
   async function saveKey() {
@@ -128,6 +130,7 @@ export function SettingsPage({ settings, onSettings }: Props) {
       theme,
       confirmScreenshots: confirmShots,
       shortcuts: { toggleWindow: toggleKey.trim(), stopAll: stopKey.trim() },
+      startWithWindows,
     };
     const patch = diffSettings(settings, next);
     if (Object.keys(patch).length === 0) return setSaved(true);
@@ -222,6 +225,16 @@ export function SettingsPage({ settings, onSettings }: Props) {
         </button>
         {loginOpened && <p className="mt-2 text-xs">Ventana abierta. Inicia sesión y ciérrala al terminar.</p>}
         {loginError && <div className="mt-2"><Alert>{loginError}</Alert></div>}
+      </Section>
+
+      <Section title="Inicio">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={startWithWindows} onChange={(e) => setStartWithWindows(e.target.checked)} />
+          Iniciar con Windows (minimizado)
+        </label>
+        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+          Farrx arranca oculto en la bandeja para que tus rutinas se ejecuten aunque la ventana esté cerrada. Se aplica al guardar.
+        </p>
       </Section>
 
       <Section title="Atajos globales">

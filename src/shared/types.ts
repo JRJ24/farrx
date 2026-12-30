@@ -32,6 +32,8 @@ export interface Settings {
   /** Ask before a screenshot is sent to the API (Phase 5 uses it). */
   confirmScreenshots: boolean;
   shortcuts: { toggleWindow: string; stopAll: string };
+  /** Start with Windows, minimized in the tray, so routines run with the window closed. */
+  startWithWindows: boolean;
 }
 
 export type PlanStepStatus = 'pending' | 'in_progress' | 'done' | 'failed';
@@ -182,4 +184,64 @@ export interface ConnectorView {
   connected: boolean;
   lastError: string | null;
   tools: ConnectorToolView[];
+}
+
+// ---------------------------------------------------------------- routines (S23)
+
+/**
+ * When a routine runs, in the local time of this PC. Days: 1 = lunes … 7 = domingo.
+ * `at` is `YYYY-MM-DDTHH:MM`; `time` is `HH:MM`; `minutes` is at least 15.
+ */
+export type Schedule =
+  | { kind: 'once'; at: string }
+  | { kind: 'daily'; time: string }
+  | { kind: 'weekly'; days: number[]; time: string }
+  | { kind: 'interval'; minutes: number };
+
+/** Statuses stored by Rust: en_curso, completada, fallida, detenida, limite, esperando, perdida. */
+export interface Routine {
+  id: string;
+  name: string;
+  instruction: string;
+  schedule: Schedule;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** Local time `YYYY-MM-DDTHH:MM:SS` (no offset). */
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  nextRunAt: string | null;
+}
+
+export interface RoutineInput {
+  id?: string;
+  name: string;
+  instruction: string;
+  schedule: Schedule;
+  enabled: boolean;
+}
+
+export interface RoutineRun {
+  id: number;
+  routineId: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: string;
+  taskId: string | null;
+  summary: string | null;
+}
+
+/** `started`: running now. `queued`: another task is running; it starts when its turn comes. */
+export interface RunNowResult {
+  state: 'started' | 'queued';
+}
+
+// ------------------------------------------------------------------ memory (S24)
+
+export interface MemoryItem {
+  id: number;
+  text: string;
+  source: 'user' | 'agent';
+  createdAt: string;
+  updatedAt: string;
 }

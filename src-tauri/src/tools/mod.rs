@@ -3,7 +3,9 @@
 
 pub mod agent_tools;
 pub mod fs;
+pub mod memory_tools;
 pub mod registry;
+pub mod routine_tools;
 pub mod system;
 pub mod web;
 

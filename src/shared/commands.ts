@@ -13,7 +13,12 @@ import type {
   ConnectorInput,
   ConnectorToolView,
   ConnectorView,
+  MemoryItem,
   RiskLevel,
+  Routine,
+  RoutineInput,
+  RoutineRun,
+  RunNowResult,
   ChatMessageView,
   ConversationSummary,
   EgressEntry,
@@ -56,6 +61,19 @@ export interface Commands {
   connectors_test: { args: { id: string }; result: ConnectorToolView[] };
   /** `tool` is the name on the server. */
   connectors_set_tool_level: { args: { id: string; tool: string; level: RiskLevel }; result: ConnectorView };
+  routines_list: { args: Record<string, never>; result: Routine[] };
+  /** Create (no id) or edit (id). Rust validates the schedule (interval >= 15 min, future `once`). */
+  routines_save: { args: { input: RoutineInput }; result: Routine };
+  routines_delete: { args: { id: string }; result: null };
+  routines_set_enabled: { args: { id: string; enabled: boolean }; result: Routine };
+  /** Runs through the same agent, permissions and confirmations as a chat task. */
+  routines_run_now: { args: { id: string }; result: RunNowResult };
+  /** Newest first; `limit` is 1..100. */
+  routines_history: { args: { id: string; limit: number }; result: RoutineRun[] };
+  memory_list: { args: Record<string, never>; result: MemoryItem[] };
+  /** Add (no id) or edit (id). Passwords, keys and card numbers are refused. */
+  memory_save: { args: { id: number | null; text: string }; result: MemoryItem };
+  memory_delete: { args: { id: number }; result: null };
 }
 
 export type CommandName = keyof Commands;
@@ -83,4 +101,13 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'connectors_set_secret',
   'connectors_test',
   'connectors_set_tool_level',
+  'routines_list',
+  'routines_save',
+  'routines_delete',
+  'routines_set_enabled',
+  'routines_run_now',
+  'routines_history',
+  'memory_list',
+  'memory_save',
+  'memory_delete',
 ];

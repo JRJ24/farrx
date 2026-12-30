@@ -15,7 +15,7 @@ use crate::confirm::ConfirmationBroker;
 use crate::emitter::{CollectingEmitter, Emitter};
 use crate::llm::*;
 use crate::policy::{Target, ToolCategory};
-use crate::storage::{open_memory, AuditRepo, ConversationsRepo, SettingsRepo};
+use crate::storage::{open_memory, AuditRepo, ConversationsRepo, MemoryRepo, SettingsRepo};
 use crate::tools::{Prepared, Tool, ToolCtx, ToolRegistry, ToolResult};
 use crate::types::{AgentEvent, ConfirmationRequest, RiskLevel, TaskStatus};
 
@@ -266,6 +266,7 @@ pub struct Harness {
     pub audit: AuditRepo,
     pub settings: SettingsRepo,
     pub conversations: ConversationsRepo,
+    pub memories: MemoryRepo,
     pub broker: Arc<ConfirmationBroker>,
     pub provider: Arc<FakeProvider>,
     confirm_rx: Mutex<Option<mpsc::UnboundedReceiver<ConfirmationRequest>>>,
@@ -273,6 +274,15 @@ pub struct Harness {
 
 impl Harness {
     pub fn new(provider: Arc<FakeProvider>, extra_tools: Vec<Arc<dyn Tool>>) -> Self {
+        Self::with_confirm_timeout(provider, extra_tools, Duration::from_secs(30))
+    }
+
+    /// Like `new`, with a custom broker timeout (an unanswered confirmation is rejected after it).
+    pub fn with_confirm_timeout(
+        provider: Arc<FakeProvider>,
+        extra_tools: Vec<Arc<dyn Tool>>,
+        confirm_timeout: Duration,
+    ) -> Self {
         let db = open_memory().unwrap();
         let emitter = Arc::new(CollectingEmitter::default());
         let em: Arc<dyn Emitter> = emitter.clone();
@@ -283,7 +293,7 @@ impl Harness {
                 em2.emit(AgentEvent::ConfirmRequest { request: r.clone() });
                 let _ = tx.send(r);
             }),
-            Duration::from_secs(30),
+            confirm_timeout,
             None,
         );
         let mut registry = ToolRegistry::with_agent_tools();
@@ -292,6 +302,7 @@ impl Harness {
         }
         let settings = SettingsRepo::new(db.clone());
         let audit = AuditRepo::new(db.clone());
+        let memories = MemoryRepo::new(db.clone());
         let conversations = ConversationsRepo::new(db);
         let runner = AgentRunner::new(RunnerDeps {
             provider: provider.clone(),
@@ -302,12 +313,14 @@ impl Harness {
             audit: audit.clone(),
             conversations: conversations.clone(),
         });
+        runner.set_memories(memories.clone());
         Self {
             runner,
             emitter,
             audit,
             settings,
             conversations,
+            memories,
             broker,
             provider,
             confirm_rx: Mutex::new(Some(rx)),

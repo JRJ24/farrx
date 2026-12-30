@@ -57,6 +57,8 @@ pub struct Settings {
     pub theme: ThemeMode,
     pub confirm_screenshots: bool,
     pub shortcuts: Shortcuts,
+    /// Start Farrx with Windows, minimized in the tray, so routines run with the window closed (S23).
+    pub start_with_windows: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +262,63 @@ pub enum AgentEvent {
         status: TaskStatus,
         message: String,
     },
+}
+
+/// A saved routine (S23). Timestamps are local wall-clock `YYYY-MM-DDTHH:MM:SS` without offset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Routine {
+    pub id: String,
+    pub name: String,
+    pub instruction: String,
+    pub schedule: crate::routines::Schedule,
+    pub enabled: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_run_at: Option<String>,
+    /// en_curso, completada, fallida, detenida, limite, esperando or perdida.
+    pub last_status: Option<String>,
+    pub next_run_at: Option<String>,
+}
+
+/// One entry of a routine's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineRun {
+    pub id: i64,
+    pub routine_id: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub status: String,
+    pub task_id: Option<String>,
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemorySource {
+    User,
+    Agent,
+}
+
+impl MemorySource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+/// A local preference the user can see, edit and delete (S24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryItem {
+    pub id: i64,
+    pub text: String,
+    pub source: MemorySource,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

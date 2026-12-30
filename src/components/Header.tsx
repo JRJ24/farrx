@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { call } from '../lib/api';
 import { btnDanger } from './ui';
 
-export type Screen = 'chat' | 'activity' | 'routines' | 'permissions' | 'connectors' | 'settings';
+export type Screen = 'chat' | 'activity' | 'routines' | 'memory' | 'permissions' | 'connectors' | 'settings';
 
 const TABS: { id: Screen; label: string; icon: string }[] = [
   { id: 'chat', label: 'Chat', icon: 'M4 5h16v11H9l-5 4z' },
   { id: 'activity', label: 'Actividad', icon: 'M3 12h4l3-8 4 16 3-8h4' },
   { id: 'routines', label: 'Rutinas', icon: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z' },
+  { id: 'memory', label: 'Memoria', icon: 'M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0-2 5 3 3 0 0 0 3 4 3 3 0 0 0 5 1V5a2 2 0 0 0-3-1zm6 0a3 3 0 0 1 3 3v1a3 3 0 0 1 2 5 3 3 0 0 1-3 4 3 3 0 0 1-5 1V5a2 2 0 0 1 3-1z' },
   { id: 'permissions', label: 'Permisos', icon: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z' },
   { id: 'connectors', label: 'Conectores', icon: 'M9 7V3m6 4V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5' },
   { id: 'settings', label: 'Configuración', icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4' },

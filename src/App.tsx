@@ -8,6 +8,7 @@ import { resolveDark } from './lib/theme';
 import { ActivityPage } from './pages/ActivityPage';
 import { ChatPage } from './pages/ChatPage';
 import { ConnectorsPage } from './pages/ConnectorsPage';
+import { MemoryPage } from './pages/MemoryPage';
 import { PermissionsPage } from './pages/PermissionsPage';
 import { RoutinesPage } from './pages/RoutinesPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -92,6 +93,7 @@ export function App() {
             </div>
             {screen === 'activity' && <ActivityPage />}
             {screen === 'routines' && <RoutinesPage />}
+            {screen === 'memory' && <MemoryPage />}
             {screen === 'permissions' && <PermissionsPage settings={settings} onSettings={setSettings} />}
             {screen === 'connectors' && <ConnectorsPage />}
             {screen === 'settings' && <SettingsPage settings={settings} onSettings={setSettings} />}
