@@ -59,6 +59,10 @@ pub struct Settings {
     pub shortcuts: Shortcuts,
     /// Start Farrx with Windows, minimized in the tray, so routines run with the window closed (S23).
     pub start_with_windows: bool,
+    /// Send the dictated text at once. Off by default: the text goes to the input for review (S25).
+    pub voice_auto_send: bool,
+    /// Global shortcut that starts/stops dictation.
+    pub voice_shortcut: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +337,7 @@ pub struct SecretsStatus {
 pub struct ShortcutStatus {
     pub toggle_window: bool,
     pub stop_all: bool,
+    pub voice: bool,
 }
 
 #[cfg(test)]

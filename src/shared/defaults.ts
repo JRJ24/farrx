@@ -17,5 +17,7 @@ export function defaultSettings(): Settings {
     confirmScreenshots: true,
     shortcuts: { toggleWindow: 'Control+Alt+Space', stopAll: 'Control+Alt+X' },
     startWithWindows: true,
+    voiceAutoSend: false,
+    voiceShortcut: 'Control+Alt+V',
   };
 }

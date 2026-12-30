@@ -4,7 +4,9 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::commands::AppState;
-use crate::types::{ShortcutStatus, Shortcuts};
+use crate::types::{Settings, ShortcutStatus};
+use crate::voice::service::TOGGLE_EVENT;
+use tauri::Emitter as _;
 
 pub fn toggle_window(app: &AppHandle) {
     let Some(w) = app.get_webview_window("main") else {
@@ -32,6 +34,12 @@ pub fn stop_all(app: &AppHandle) {
     app.state::<AppState>().stop_everything();
 }
 
+/// Dictation shortcut: shows the window and tells it to start or stop recording.
+pub fn toggle_voice(app: &AppHandle) {
+    show_window(app);
+    let _ = app.emit_to("main", TOGGLE_EVENT, ());
+}
+
 fn register(app: &AppHandle, accelerator: &str, action: fn(&AppHandle)) -> bool {
     let Ok(shortcut) = accelerator.parse::<Shortcut>() else {
         return false;
@@ -46,10 +54,12 @@ fn register(app: &AppHandle, accelerator: &str, action: fn(&AppHandle)) -> bool 
 }
 
 /// Replaces every registered shortcut and reports which ones succeeded.
-pub fn register_shortcuts(app: &AppHandle, shortcuts: &Shortcuts) -> ShortcutStatus {
+pub fn register_shortcuts(app: &AppHandle, settings: &Settings) -> ShortcutStatus {
+    let shortcuts = &settings.shortcuts;
     let _ = app.global_shortcut().unregister_all();
     ShortcutStatus {
         toggle_window: register(app, &shortcuts.toggle_window, toggle_window),
         stop_all: register(app, &shortcuts.stop_all, stop_all),
+        voice: register(app, &settings.voice_shortcut, toggle_voice),
     }
 }

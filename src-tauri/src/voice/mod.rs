@@ -6,7 +6,7 @@
 //! access of this module is the explicit [`VoiceEngine::download_model`] (model files,
 //! not user data), from the pinned URL in [`manifest`] with a SHA-256 per file.
 //!
-//! # API for the parent (not registered anywhere yet)
+//! # Engine API (wired in `service` and the `voice_*` commands)
 //! - `VoiceEngine::new(models_dir, node_exe, worker_script)`; `node_exe` is `FARRX_NODE`/`node`
 //!   (like the browser sidecar) and `worker_script` is `voice/whisper.mjs` (needs
 //!   `npm --prefix voice install`; Phase 5 bundles both).
@@ -24,8 +24,11 @@
 
 pub mod download;
 pub mod manifest;
+pub mod service;
 pub mod wav;
 
+#[cfg(test)]
+mod service_tests;
 #[cfg(test)]
 mod tests;
 
@@ -108,6 +111,16 @@ impl VoiceEngine {
             files,
             state: Arc::default(),
         }
+    }
+
+    /// Bytes a full model download transfers.
+    pub fn total_size(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+
+    /// Where the model files come from (for the action log).
+    pub fn source_url(&self) -> &str {
+        &self.base_url
     }
 
     fn model_root(&self) -> PathBuf {

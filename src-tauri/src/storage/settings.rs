@@ -10,6 +10,7 @@ use crate::types::{AllowedDomain, ModifyMode, Settings, Shortcuts, ThemeMode};
 const KEY: &str = "settings";
 
 pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
+pub const DEFAULT_VOICE_SHORTCUT: &str = "Control+Alt+V";
 
 /// Defaults are restrictive: nothing is allowed until the user adds it.
 pub fn default_settings() -> Settings {
@@ -29,6 +30,8 @@ pub fn default_settings() -> Settings {
             stop_all: "Control+Alt+X".into(),
         },
         start_with_windows: true,
+        voice_auto_send: false,
+        voice_shortcut: DEFAULT_VOICE_SHORTCUT.into(),
     }
 }
 
@@ -102,6 +105,8 @@ impl Settings {
         self.shortcuts.stop_all = self.shortcuts.stop_all.trim().to_string();
         check_len("Atajo de ventana", &self.shortcuts.toggle_window, 1, 60)?;
         check_len("Atajo de parada", &self.shortcuts.stop_all, 1, 60)?;
+        self.voice_shortcut = self.voice_shortcut.trim().to_string();
+        check_len("Atajo de voz", &self.voice_shortcut, 1, 60)?;
         Ok(self)
     }
 }
@@ -122,6 +127,8 @@ pub struct SettingsPatch {
     pub confirm_screenshots: Option<bool>,
     pub shortcuts: Option<Shortcuts>,
     pub start_with_windows: Option<bool>,
+    pub voice_auto_send: Option<bool>,
+    pub voice_shortcut: Option<String>,
 }
 
 impl SettingsPatch {
@@ -167,6 +174,12 @@ impl SettingsPatch {
         }
         if let Some(v) = self.start_with_windows {
             s.start_with_windows = v;
+        }
+        if let Some(v) = self.voice_auto_send {
+            s.voice_auto_send = v;
+        }
+        if let Some(v) = self.voice_shortcut {
+            s.voice_shortcut = v;
         }
         s
     }
@@ -251,6 +264,22 @@ mod tests {
             .unwrap();
         assert_eq!(repo.get().max_steps, 10);
         assert_eq!(repo.get().allowed_folders, ["C:\\Users\\me\\Downloads"]);
+    }
+
+    #[test]
+    fn voice_settings_default_off_and_ctrl_alt_v_and_validate() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        assert!(!repo.get().voice_auto_send);
+        assert_eq!(repo.get().voice_shortcut, "Control+Alt+V");
+        let s = repo
+            .update(json!({"voiceAutoSend": true, "voiceShortcut": " Control+Alt+D "}))
+            .unwrap();
+        assert!(s.voice_auto_send);
+        assert_eq!(s.voice_shortcut, "Control+Alt+D");
+        assert_eq!(repo.get(), s);
+        assert!(repo.update(json!({"voiceShortcut": ""})).is_err());
+        assert!(repo.update(json!({"voiceAutoSend": "si"})).is_err());
+        assert_eq!(repo.get(), s);
     }
 
     #[test]

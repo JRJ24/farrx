@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch } from 'react';
 import { Alert, Badge, btnPrimary, btnSecondary, type Tone } from '../components/ui';
 import type { Screen } from '../components/Header';
+import { RecordingBar, VoiceConsentDialog, VoiceDownloadDialog } from '../components/Dictation';
 import { call } from '../lib/api';
+import { useDictation } from '../lib/dictation';
 import { isRunning, statusLabel, type ChatState, type ToolStatus } from '../lib/chat-state';
 import { formatEgress, formatUsd } from '../lib/format';
 import type { AgentEvent, ChatMessageView, ConversationSummary, PlanStepStatus } from '../shared/types';
@@ -38,6 +40,7 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState<boolean | null>(null);
   const [settledTask, setSettledTask] = useState<string | null>(null);
+  const [autoSend, setAutoSend] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const running = isRunning(chat);
 
@@ -60,6 +63,10 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
   useEffect(() => {
     if (!active) return;
     void loadConversations();
+    call('settings_get').then(
+      (s) => setAutoSend(s.voiceAutoSend),
+      () => undefined,
+    );
     call('secrets_status').then(
       (s) => setApiKey(s.apiKeyConfigured),
       () => setApiKey(null),
@@ -87,8 +94,8 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
     endRef.current?.scrollIntoView?.({ block: 'end' });
   }, [messages, chat.streamingText, chat.plan, chat.tools]);
 
-  async function send() {
-    const text = input.trim();
+  async function send(override?: string) {
+    const text = (override ?? input).trim();
     if (!text || running) return;
     setError(null);
     setInput('');
@@ -104,6 +111,19 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
       else setMessages([]);
     }
   }
+
+  // Dictated text goes to the input for review; only with "enviar automáticamente" it is sent.
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const dictation = useDictation(
+    (text) => {
+      if (autoSend && !running) void sendRef.current(text);
+      else setInput((cur) => (cur.trim() === '' ? text : `${cur.trimEnd()} ${text}`));
+    },
+    () => onNavigate('chat'),
+  );
+  const { state: voice } = dictation;
+  const micBusy = voice.phase === 'transcribing' || voice.phase === 'downloading' || voice.phase === 'consent';
 
   async function remove(id: string) {
     try {
@@ -256,10 +276,29 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
         <div ref={endRef} />
       </div>
 
-      {error && (
+      {(voice.phase === 'recording' || voice.phase === 'transcribing') && (
+        <RecordingBar
+          phase={voice.phase}
+          elapsed={voice.elapsed}
+          onStop={() => void dictation.toggle()}
+          onDiscard={dictation.discardRecording}
+        />
+      )}
+      {voice.notice && (
         <div className="px-3 pb-1">
-          <Alert>{error}</Alert>
+          <Alert tone="green">{voice.notice}</Alert>
         </div>
+      )}
+      {(error || voice.error) && (
+        <div className="px-3 pb-1">
+          <Alert>{voice.error ?? error}</Alert>
+        </div>
+      )}
+      {voice.phase === 'consent' && (
+        <VoiceConsentDialog onAccept={() => void dictation.acceptDownload()} onDecline={() => void dictation.cancelDownload()} />
+      )}
+      {voice.phase === 'downloading' && (
+        <VoiceDownloadDialog progress={voice.progress} onCancel={() => void dictation.cancelDownload()} />
       )}
       <form
         className="flex items-end gap-2 border-t border-zinc-200 p-2 dark:border-zinc-700"
@@ -285,6 +324,17 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
           placeholder={running ? 'Hay una tarea en curso…' : 'Escribe una instrucción (Enter envía, Shift+Enter nueva línea)'}
           className="max-h-32 min-h-[2.5rem] flex-1 resize-none rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-blue-500 dark:border-zinc-600 dark:bg-zinc-900"
         />
+        <button
+          type="button"
+          className={btnSecondary}
+          aria-label={voice.phase === 'recording' ? 'Detener grabación' : 'Dictar con el micrófono'}
+          aria-pressed={voice.phase === 'recording'}
+          title="Dictar (se transcribe en tu PC)"
+          disabled={micBusy}
+          onClick={() => void dictation.toggle()}
+        >
+          {voice.phase === 'recording' ? '■' : '🎤'}
+        </button>
         <button type="submit" className={btnPrimary} disabled={running || input.trim() === ''}>
           Enviar
         </button>

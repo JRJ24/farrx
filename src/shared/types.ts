@@ -34,6 +34,9 @@ export interface Settings {
   shortcuts: { toggleWindow: string; stopAll: string };
   /** Start with Windows, minimized in the tray, so routines run with the window closed. */
   startWithWindows: boolean;
+  /** Send the dictated text at once (default off: it goes to the input for review). */
+  voiceAutoSend: boolean;
+  voiceShortcut: string;
 }
 
 export type PlanStepStatus = 'pending' | 'in_progress' | 'done' | 'failed';
@@ -126,6 +129,24 @@ export interface SecretsStatus {
 export interface ShortcutStatus {
   toggleWindow: boolean;
   stopAll: boolean;
+  voice: boolean;
+}
+
+export type VoiceModelState =
+  | { state: 'not_installed' }
+  | { state: 'downloading'; received: number; total: number }
+  | { state: 'ready'; sizeBytes: number }
+  | { state: 'error'; message: string };
+
+export interface VoiceStatus {
+  model: VoiceModelState;
+  /** What a download would transfer now (0 when ready). */
+  sizeToDownloadBytes: number;
+}
+
+export interface VoiceProgress {
+  received: number;
+  total: number;
 }
 
 export type ConnectorKind = 'stdio' | 'http';

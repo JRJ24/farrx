@@ -11,10 +11,6 @@ publish = false
 name = "farrx_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-[[test]]
-name = "voice_engine"
-path = "src/voice/harness.rs"
-
 [build-dependencies]
 tauri-build = { version = "2.8", features = ["isolation"] }
 
@@ -41,6 +37,8 @@ url = "2"
 regex = "1"
 # Local voice engine (S25): SHA-256 of the pinned model files.
 sha2 = "0.10"
+# Audio from the webview arrives as base64 (voice_transcribe).
+base64 = "0.23"
 # Official Rust MCP SDK (S20): client only, child-process (stdio) and Streamable HTTP transports.
 rmcp = { version = "3.17", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 

@@ -25,9 +25,14 @@ import type {
   SecretsStatus,
   Settings,
   ShortcutStatus,
+  VoiceStatus,
 } from './types';
 
 export const AGENT_EVENT = 'agent-event';
+/** Download progress of the voice model: payload `VoiceProgress`. */
+export const VOICE_PROGRESS_EVENT = 'voice-progress';
+/** The voice shortcut was pressed: start or stop dictation (no payload). */
+export const VOICE_TOGGLE_EVENT = 'voice-toggle';
 
 export interface Commands {
   chat_send: { args: { conversationId: string | null; text: string }; result: { taskId: string; conversationId: string } };
@@ -74,6 +79,13 @@ export interface Commands {
   /** Add (no id) or edit (id). Passwords, keys and card numbers are refused. */
   memory_save: { args: { id: number | null; text: string }; result: MemoryItem };
   memory_delete: { args: { id: number }; result: null };
+  voice_status: { args: Record<string, never>; result: VoiceStatus };
+  /** Only after the user accepted the consent dialog. Progress arrives on VOICE_PROGRESS_EVENT. */
+  voice_download_model: { args: Record<string, never>; result: null };
+  voice_cancel_download: { args: Record<string, never>; result: null };
+  voice_delete_model: { args: Record<string, never>; result: null };
+  /** `audio` is the base64 of a 16-bit PCM WAV (max 4 MB, up to 60 s). Returns the text; Stop cancels it. */
+  voice_transcribe: { args: { audio: string }; result: string };
 }
 
 export type CommandName = keyof Commands;
@@ -110,4 +122,9 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'memory_list',
   'memory_save',
   'memory_delete',
+  'voice_status',
+  'voice_download_model',
+  'voice_cancel_download',
+  'voice_delete_model',
+  'voice_transcribe',
 ];

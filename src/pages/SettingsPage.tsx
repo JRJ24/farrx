@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Section, btnPrimary, btnSecondary, inputCls } from '../components/ui';
+import { ProgressBar, VoiceConsentDialog } from '../components/Dictation';
 import { call } from '../lib/api';
+import { useVoiceModel } from '../lib/dictation';
+import { formatMb } from '../lib/voice';
 import { diffSettings } from '../lib/validation';
 import type { SecretsStatus, Settings, ShortcutStatus, ThemeMode } from '../shared/types';
 
@@ -30,6 +33,10 @@ export function SettingsPage({ settings, onSettings }: Props) {
   const [toggleKey, setToggleKey] = useState(settings.shortcuts.toggleWindow);
   const [stopKey, setStopKey] = useState(settings.shortcuts.stopAll);
   const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
+  const [voiceAutoSend, setVoiceAutoSend] = useState(settings.voiceAutoSend);
+  const [voiceKey, setVoiceKey] = useState(settings.voiceShortcut);
+  const [consent, setConsent] = useState(false);
+  const voice = useVoiceModel();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,6 +73,8 @@ export function SettingsPage({ settings, onSettings }: Props) {
     setToggleKey(settings.shortcuts.toggleWindow);
     setStopKey(settings.shortcuts.stopAll);
     setStartWithWindows(settings.startWithWindows);
+    setVoiceAutoSend(settings.voiceAutoSend);
+    setVoiceKey(settings.voiceShortcut);
   }, [settings]);
 
   async function saveKey() {
@@ -131,6 +140,8 @@ export function SettingsPage({ settings, onSettings }: Props) {
       confirmScreenshots: confirmShots,
       shortcuts: { toggleWindow: toggleKey.trim(), stopAll: stopKey.trim() },
       startWithWindows,
+      voiceAutoSend,
+      voiceShortcut: voiceKey.trim(),
     };
     const patch = diffSettings(settings, next);
     if (Object.keys(patch).length === 0) return setSaved(true);
@@ -236,6 +247,67 @@ export function SettingsPage({ settings, onSettings }: Props) {
           Farrx arranca oculto en la bandeja para que tus rutinas se ejecuten aunque la ventana esté cerrada. Se aplica al guardar.
         </p>
       </Section>
+
+      <Section title="Voz">
+        <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          El dictado usa un modelo local (Whisper base). El audio se procesa solo en tu PC y nunca se envía a internet;
+          el texto dictado va a la caja de mensaje para que lo revises.
+        </p>
+        <p className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          {!voice.status ? (
+            'Cargando estado…'
+          ) : voice.status.model.state === 'ready' ? (
+            <Badge tone="green">Modelo instalado ({formatMb(voice.status.model.sizeBytes)})</Badge>
+          ) : voice.status.model.state === 'downloading' ? (
+            <Badge tone="blue">Descargando…</Badge>
+          ) : voice.status.model.state === 'error' ? (
+            <Badge tone="red">Error: {voice.status.model.message}</Badge>
+          ) : (
+            <Badge tone="amber">Modelo no instalado (≈{formatMb(voice.status.sizeToDownloadBytes)} por descargar)</Badge>
+          )}
+        </p>
+        {voice.status?.model.state === 'downloading' && (
+          <div className="mb-2">
+            <ProgressBar received={voice.status.model.received} total={voice.status.model.total} />
+          </div>
+        )}
+        <div className="mb-2 flex gap-2">
+          {voice.status?.model.state === 'downloading' ? (
+            <button type="button" className={btnSecondary} onClick={() => void voice.cancel()}>
+              Cancelar descarga
+            </button>
+          ) : voice.status?.model.state === 'ready' ? (
+            <button type="button" className={btnSecondary} onClick={() => void voice.remove()}>
+              Borrar modelo
+            </button>
+          ) : (
+            <button type="button" className={btnSecondary} disabled={!voice.status} onClick={() => setConsent(true)}>
+              Descargar modelo
+            </button>
+          )}
+        </div>
+        {voice.error && <div className="mb-2"><Alert>{voice.error}</Alert></div>}
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={voiceAutoSend} onChange={(e) => setVoiceAutoSend(e.target.checked)} />
+          Enviar automáticamente lo dictado
+        </label>
+        <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          Desactivado por defecto: primero revisas el texto y lo envías tú. Se aplica al guardar.
+        </p>
+        <Field id="sc-voice" label="Atajo para dictar (empieza y termina la grabación)">
+          <input id="sc-voice" className={inputCls} value={voiceKey} onChange={(e) => setVoiceKey(e.target.value)} />
+          {shortcuts && <ShortcutBadge ok={shortcuts.voice} />}
+        </Field>
+      </Section>
+      {consent && (
+        <VoiceConsentDialog
+          onAccept={() => {
+            setConsent(false);
+            void voice.download();
+          }}
+          onDecline={() => setConsent(false)}
+        />
+      )}
 
       <Section title="Atajos globales">
         <Field id="sc-toggle" label="Mostrar/ocultar ventana">

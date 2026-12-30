@@ -15,13 +15,13 @@ use super::*;
 
 // ---------- helpers ----------
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("farrx-voice-{name}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
-fn wav_bytes(samples: &[i16], channels: u16, rate: u32) -> Vec<u8> {
+pub(super) fn wav_bytes(samples: &[i16], channels: u16, rate: u32) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut b = Vec::new();
     b.extend_from_slice(b"RIFF");
@@ -42,7 +42,7 @@ fn wav_bytes(samples: &[i16], channels: u16, rate: u32) -> Vec<u8> {
     b
 }
 
-fn sine(rate: u32, secs: f32, hz: f32) -> Vec<i16> {
+pub(super) fn sine(rate: u32, secs: f32, hz: f32) -> Vec<i16> {
     (0..(rate as f32 * secs) as usize)
         .map(|i| ((i as f32 / rate as f32 * hz * std::f32::consts::TAU).sin() * 16000.0) as i16)
         .collect()
@@ -55,7 +55,7 @@ fn sha(b: &[u8]) -> String {
         .collect()
 }
 
-fn model_file(path: &str, content: &[u8]) -> ModelFile {
+pub(super) fn model_file(path: &str, content: &[u8]) -> ModelFile {
     ModelFile {
         path: path.into(),
         size: content.len() as u64,
@@ -64,7 +64,7 @@ fn model_file(path: &str, content: &[u8]) -> ModelFile {
 }
 
 /// Minimal HTTP server. A body in `stall` is sent half and then the connection stays open.
-async fn serve(
+pub(super) async fn serve(
     routes: HashMap<String, Vec<u8>>,
     stall: Vec<String>,
 ) -> (String, Arc<Mutex<Vec<String>>>) {
@@ -117,12 +117,12 @@ fn no_worker() -> (PathBuf, Vec<OsString>) {
     (PathBuf::from("node"), vec![])
 }
 
-fn engine_with(dir: &Path, base: &str, files: Vec<ModelFile>) -> VoiceEngine {
+pub(super) fn engine_with(dir: &Path, base: &str, files: Vec<ModelFile>) -> VoiceEngine {
     let (exe, args) = no_worker();
     VoiceEngine::with_source(dir.to_path_buf(), exe, args, base.to_string(), files)
 }
 
-fn leftovers(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn leftovers(dir: &Path) -> Vec<PathBuf> {
     fn walk(d: &Path, out: &mut Vec<PathBuf>) {
         if let Ok(rd) = std::fs::read_dir(d) {
             for e in rd.flatten() {
@@ -141,7 +141,7 @@ fn leftovers(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Fake worker: a PowerShell script standing in for `node whisper.mjs <models_dir>`.
-fn ps_worker(dir: &Path, body: &str) -> (PathBuf, Vec<OsString>) {
+pub(super) fn ps_worker(dir: &Path, body: &str) -> (PathBuf, Vec<OsString>) {
     let script = dir.join("fake.ps1");
     std::fs::write(&script, body).unwrap();
     (
@@ -156,7 +156,7 @@ fn ps_worker(dir: &Path, body: &str) -> (PathBuf, Vec<OsString>) {
     )
 }
 
-async fn ready_engine(dir: &Path, worker: (PathBuf, Vec<OsString>)) -> VoiceEngine {
+pub(super) async fn ready_engine(dir: &Path, worker: (PathBuf, Vec<OsString>)) -> VoiceEngine {
     let content = b"modelo".to_vec();
     let file = model_file("config.json", &content);
     let (url, _) = serve(
@@ -326,7 +326,7 @@ async fn transcribe_without_worker_output_is_an_error() {
     assert_eq!(err, "El motor de voz no devolvió un resultado.");
 }
 
-fn pid_alive(pid: u32) -> bool {
+pub(super) fn pid_alive(pid: u32) -> bool {
     let out = std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
         .output()
@@ -561,7 +561,7 @@ fn manifest_is_pinned_to_the_official_repo_with_sha_per_file() {
 // ---------- real model (manual) ----------
 
 /// Proof of the real engine: downloads Whisper base (outside the repo) and transcribes a
-/// Windows-TTS fixture. Run: `cargo test --test voice_engine -- --ignored voice`.
+/// Windows-TTS fixture. Run: `cargo test voice_real_model -- --ignored`.
 #[tokio::test]
 #[ignore = "descarga el modelo real (~80 MB) y necesita Node + `npm --prefix voice install`"]
 async fn voice_real_model_transcribes_spanish_fixture() {

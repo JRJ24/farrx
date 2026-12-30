@@ -155,6 +155,16 @@ Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotoc
 
 **Memoria** (pantalla *Memoria*): preferencias locales (máx. 500 caracteres cada una, hasta 200) que ves, editas y borras. Se guardan solo en este PC, pero **cada tarea las envía a la IA** como «Preferencias del usuario»; son preferencias, no órdenes: nunca anulan las reglas de seguridad. El asistente puede guardarlas (`memory_save`, «Recordar: <texto>») y olvidarlas (`memory_forget`), siempre con confirmación si la tarea leyó contenido externo. **Se rechazan** contraseñas, claves de API, tokens y números de tarjeta o de cuenta (también en rutinas), tanto desde la pantalla como desde el asistente.
 
+## Voz (Fase 4)
+
+Dictado en español con **Whisper base** (cuantizado, ≈76 MB) que corre **en tu PC** (Node + onnxruntime, solo CPU). El audio **nunca sale del PC** y no se guarda: se graba en memoria, se transcribe y se descarta.
+- **Consentimiento**: la primera vez que pulsas el micrófono (🎤 junto a la caja de mensaje, o el atajo) Farrx pregunta antes de descargar el modelo: «Para dictar, Farrx descarga un modelo de voz (≈76 MB) desde Hugging Face. El audio se procesa solo en tu PC y nunca se envía a internet.» con *Descargar* / *Cancelar*. Se ve una barra de progreso y puedes cancelar (se borran los restos). La descarga es el único acceso a internet de la voz (archivos del modelo, versión fija y SHA-256 por archivo) y queda en *Actividad → Acciones* como «Descarga del modelo de voz» con tamaño y URL. También puedes descargarlo o **borrarlo** en *Configuración → Voz*.
+- **Uso**: pulsa 🎤 (o `Control+Alt+V`, que muestra la ventana y alterna grabar/parar). Hay un cronómetro visible y un máximo de **60 s** (se detiene solo). Aparece «Transcribiendo…» y el texto va a la caja de mensaje **para que lo revises**; no se envía hasta que pulses *Enviar*. Si activas *Enviar automáticamente lo dictado* (Configuración → Voz, **desactivado por defecto**) se envía de inmediato.
+- **Privacidad (S11)**: la voz nunca contacta a la IA. El texto dictado solo sale hacia la API cuando tú envías el mensaje, y entonces aparece en *Datos enviados* como cualquier mensaje.
+- **Detener** (botón, atajo o cerrar la ventana) cancela una transcripción en curso y mata el proceso de voz.
+- **Micrófono**: WebView2 solo concede el permiso de micrófono a la página de la propia app (`tauri.localhost`; en desarrollo también el servidor local); cualquier otro permiso (cámara, ubicación, notificaciones web, portapapeles…) y el micrófono para otras páginas se **deniegan** (`on_permission_request` en `src-tauri/src/lib.rs`). La CSP no cambia: la grabación usa Web Audio (`ScriptProcessor`), sin scripts `blob:`. Si Windows tiene el micrófono bloqueado, activa *Configuración › Privacidad › Micrófono › Permitir que las aplicaciones de escritorio accedan al micrófono*.
+- **Requisitos**: Node (`FARRX_NODE`, si no `node` del PATH) y `npm --prefix voice install` (la Fase 5 los empaqueta). El script se busca en `FARRX_VOICE_WORKER`, en los recursos de la app y, en desarrollo, en `voice/whisper.mjs`. El modelo vive en `%APPDATA%\com.farrx.app\voice-models`.
+
 ## Seguridad
 
 | Nivel | Ejemplos | Qué pasa |
@@ -194,6 +204,8 @@ Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotoc
 | Tema | Sistema | Configuración |
 | Atajos | `Control+Alt+Space` (mostrar), `Control+Alt+X` (detener) | Configuración |
 | Iniciar con Windows (minimizado) | Activado | Configuración |
+| Atajo de voz | `Control+Alt+V` | Configuración → Voz |
+| Enviar automáticamente lo dictado | Desactivado | Configuración → Voz |
 
 Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 
@@ -204,5 +216,5 @@ Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 | Archivos, apps, comandos, portapapeles, notificaciones | 2 — hecha |
 | Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API | 3 — hecha, pendiente de tu aprobación |
 | Rutinas programadas, memoria editable | 4 — hecha, pendiente de tu aprobación |
-| Voz local (Whisper) | 4 — en curso |
+| Voz local (Whisper) | 4 — hecha, pendiente de tu aprobación |
 | Control visual (UI Automation, capturas, ratón/teclado), instalador firmado, actualizaciones | 5 |

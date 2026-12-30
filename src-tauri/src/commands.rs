@@ -1,11 +1,11 @@
-//! The 32 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
+//! The 37 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
 //! its input and returns `Result<T, String>` with a Spanish message on error.
 
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter as _, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::agent::AgentRunner;
@@ -19,8 +19,9 @@ use crate::shortcuts;
 use crate::storage::{AuditRepo, ConversationsRepo, MemoryRepo, SettingsRepo};
 use crate::types::*;
 use crate::validation::*;
+use crate::voice::service::{VoiceProgress, VoiceService, VoiceStatus, PROGRESS_EVENT};
 
-pub const COMMANDS: [&str; 32] = [
+pub const COMMANDS: [&str; 37] = [
     "chat_send",
     "chat_list_conversations",
     "chat_get_messages",
@@ -53,6 +54,11 @@ pub const COMMANDS: [&str; 32] = [
     "memory_list",
     "memory_save",
     "memory_delete",
+    "voice_status",
+    "voice_download_model",
+    "voice_cancel_download",
+    "voice_delete_model",
+    "voice_transcribe",
 ];
 
 pub struct AppState {
@@ -67,6 +73,7 @@ pub struct AppState {
     pub routines: RoutineService,
     pub scheduler: Arc<Scheduler>,
     pub memories: MemoryRepo,
+    pub voice: Arc<VoiceService>,
     pub shortcut_status: Mutex<ShortcutStatus>,
 }
 
@@ -77,6 +84,7 @@ impl AppState {
         self.scheduler.clear_queue();
         self.runner.stop();
         self.browser.kill();
+        self.voice.stop();
     }
 }
 
@@ -198,8 +206,8 @@ pub fn settings_update(
             return Err(e);
         }
     }
-    if updated.shortcuts != before.shortcuts {
-        let status = shortcuts::register_shortcuts(&app, &updated.shortcuts);
+    if updated.shortcuts != before.shortcuts || updated.voice_shortcut != before.voice_shortcut {
+        let status = shortcuts::register_shortcuts(&app, &updated);
         *state
             .shortcut_status
             .lock()
@@ -419,6 +427,47 @@ pub fn memory_delete(state: State<'_, AppState>, id: i64) -> Result<(), String> 
     } else {
         Err("Esa memoria no existe.".into())
     }
+}
+
+// -------------------------------------------------------------------- voice (S25)
+// Audio and model stay on this PC. The only network access is the model download.
+
+#[tauri::command]
+pub async fn voice_status(state: State<'_, AppState>) -> Result<VoiceStatus, String> {
+    Ok(state.voice.status().await)
+}
+
+/// Call only after the user accepted the consent dialog. Progress: event `voice-progress`.
+#[tauri::command]
+pub async fn voice_download_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let voice = state.voice.clone();
+    voice
+        .download(move |p: VoiceProgress| {
+            let _ = app.emit_to("main", PROGRESS_EVENT, p);
+        })
+        .await
+}
+
+#[tauri::command]
+pub fn voice_cancel_download(state: State<'_, AppState>) -> Result<(), String> {
+    state.voice.cancel_download();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn voice_delete_model(state: State<'_, AppState>) -> Result<(), String> {
+    state.voice.delete_model()
+}
+
+/// `audio`: base64 of a 16-bit PCM WAV (max 4 MB). Returns the text; it is never sent
+/// anywhere until the user sends the message.
+#[tauri::command]
+pub async fn voice_transcribe(state: State<'_, AppState>, audio: String) -> Result<String, String> {
+    let voice = state.voice.clone();
+    voice.transcribe(&audio).await
 }
 
 #[cfg(test)]

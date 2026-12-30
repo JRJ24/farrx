@@ -32,6 +32,11 @@ const COMMANDS: &[&str] = &[
     "memory_list",
     "memory_save",
     "memory_delete",
+    "voice_status",
+    "voice_download_model",
+    "voice_cancel_download",
+    "voice_delete_model",
+    "voice_transcribe",
 ];
 
 fn main() {

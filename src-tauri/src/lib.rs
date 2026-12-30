@@ -16,6 +16,7 @@ pub mod storage;
 pub mod tools;
 pub mod types;
 pub mod validation;
+pub mod voice;
 
 use std::sync::{Arc, Mutex};
 
@@ -40,6 +41,7 @@ use storage::{
 };
 use tools::ToolRegistry;
 use types::{AgentEvent, ShortcutStatus};
+use voice::service::VoiceService;
 
 /// Event channel name (contract: `AGENT_EVENT` in `src/shared/commands.ts`).
 pub const AGENT_EVENT: &str = "agent-event";
@@ -63,6 +65,21 @@ pub fn is_allowed_navigation(url: &url::Url) -> bool {
                 || (cfg!(debug_assertions) && host == "127.0.0.1" && url.port() == Some(1420))
         }
         _ => false,
+    }
+}
+
+/// WebView2 permission policy: the microphone (dictation, S25) only for the app's own page;
+/// every other permission, and the microphone for any other page, is denied.
+pub fn permission_response(
+    kind: tauri::webview::PermissionKind,
+    page: Option<&url::Url>,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Microphone if page.is_some_and(is_allowed_navigation) => {
+            PermissionResponse::Allow
+        }
+        _ => PermissionResponse::Deny,
     }
 }
 
@@ -139,6 +156,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         &data_dir,
         app.path().resource_dir().ok(),
     ));
+    let voice = Arc::new(VoiceService::new(
+        voice::service::engine_for_app(&data_dir, app.path().resource_dir().ok().as_deref()),
+        AuditRepo::new(db.clone()),
+    ));
     let secret_store = Arc::new(SecretStore::new(data_dir));
     let credential_source = {
         let store = secret_store.clone();
@@ -180,9 +201,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         routines,
         scheduler: scheduler.clone(),
         memories,
+        voice,
         shortcut_status: Mutex::new(ShortcutStatus {
             toggle_window: false,
             stop_all: false,
+            voice: false,
         }),
     });
 
@@ -197,11 +220,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let minimized = autostart::launched_minimized(std::env::args());
     WebviewWindowBuilder::from_config(app.handle(), &window_config)?
         .on_navigation(is_allowed_navigation)
+        .on_permission_request(|webview, kind| {
+            permission_response(kind, webview.url().ok().as_ref())
+        })
         .visible(!minimized)
         .build()?;
 
     build_tray(app)?;
-    let status = shortcuts::register_shortcuts(&handle, &initial.shortcuts);
+    let status = shortcuts::register_shortcuts(&handle, &initial);
     *handle
         .state::<AppState>()
         .shortcut_status
@@ -262,6 +288,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Closing hides to the tray; quitting is only from the tray menu.
             if let WindowEvent::CloseRequested { api, .. } = event {
+                // A transcription in flight dies with the window (S12).
+                if let Some(state) = window.app_handle().try_state::<AppState>() {
+                    state.voice.stop();
+                }
                 api.prevent_close();
                 let _ = window.hide();
             }
@@ -299,6 +329,11 @@ pub fn run() {
             commands::memory_list,
             commands::memory_save,
             commands::memory_delete,
+            commands::voice_status,
+            commands::voice_download_model,
+            commands::voice_cancel_download,
+            commands::voice_delete_model,
+            commands::voice_transcribe,
         ])
         .build(tauri::generate_context!())
         .expect("error al iniciar Farrx");
@@ -364,6 +399,34 @@ mod tests {
         assert!(!allowed("file:///C:/Windows/win.ini"));
         assert!(!allowed("javascript:alert(1)"));
         assert!(!allowed("data:text/html,hola"));
+    }
+
+    #[test]
+    fn microphone_is_granted_to_the_app_origin_only() {
+        use tauri::webview::{PermissionKind as K, PermissionResponse as R};
+        let page = |u: &str| url::Url::parse(u).unwrap();
+        assert_eq!(
+            permission_response(K::Microphone, Some(&page("http://tauri.localhost/"))),
+            R::Allow
+        );
+        assert_eq!(
+            permission_response(K::Microphone, Some(&page("https://example.org/"))),
+            R::Deny
+        );
+        assert_eq!(permission_response(K::Microphone, None), R::Deny);
+        for k in [
+            K::Camera,
+            K::Geolocation,
+            K::Notifications,
+            K::ClipboardRead,
+            K::Other,
+        ] {
+            assert_eq!(
+                permission_response(k, Some(&page("http://tauri.localhost/"))),
+                R::Deny,
+                "{k:?}"
+            );
+        }
     }
 
     #[test]

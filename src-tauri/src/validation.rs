@@ -1,6 +1,27 @@
 //! Input validation for every command (S10). Limits mirror the Electron `ipc.ts`.
 
 pub const MAX_TEXT: usize = 20_000;
+/// Largest WAV the voice command accepts (60 s of 16 kHz mono 16-bit is ~1.9 MB).
+pub const MAX_AUDIO_BYTES: usize = 4 * 1024 * 1024;
+
+/// Decodes the base64 WAV of `voice_transcribe`. Size is checked before decoding.
+pub fn validate_audio_b64(audio: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let a = audio.trim();
+    if a.is_empty() {
+        return Err("No se detectó audio para transcribir.".into());
+    }
+    if a.len() > MAX_AUDIO_BYTES.div_ceil(3) * 4 {
+        return Err("El audio es demasiado grande (máximo 4 MB).".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(a)
+        .map_err(|_| "El audio no es válido.".to_string())?;
+    if bytes.len() > MAX_AUDIO_BYTES {
+        return Err("El audio es demasiado grande (máximo 4 MB).".into());
+    }
+    Ok(bytes)
+}
 
 pub fn validate_text(text: &str) -> Result<String, String> {
     let t = text.trim();
@@ -91,6 +112,36 @@ pub fn validate_history_limit(limit: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_is_base64_non_empty_and_capped_at_4_mb() {
+        use base64::Engine as _;
+        let enc = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        assert_eq!(validate_audio_b64(&enc(b"RIFFxxxx")).unwrap(), b"RIFFxxxx");
+        assert_eq!(
+            validate_audio_b64("  ").unwrap_err(),
+            "No se detectó audio para transcribir."
+        );
+        assert_eq!(
+            validate_audio_b64("@@@").unwrap_err(),
+            "El audio no es válido."
+        );
+        assert_eq!(
+            validate_audio_b64(&enc(&vec![0u8; MAX_AUDIO_BYTES]))
+                .unwrap()
+                .len(),
+            MAX_AUDIO_BYTES
+        );
+        let too_big = "El audio es demasiado grande (máximo 4 MB).";
+        assert_eq!(
+            validate_audio_b64(&enc(&vec![0u8; MAX_AUDIO_BYTES + 1])).unwrap_err(),
+            too_big
+        );
+        assert_eq!(
+            validate_audio_b64(&"A".repeat(8 * 1024 * 1024)).unwrap_err(),
+            too_big
+        );
+    }
 
     #[test]
     fn memory_ids_and_history_limits() {
