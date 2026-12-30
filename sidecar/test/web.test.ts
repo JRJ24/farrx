@@ -151,3 +151,57 @@ test('9c stdin EOF -> exit code 0', async () => {
   assert.equal(await own.exit, 0);
   await own.stop();
 });
+
+test('20 navigation roles get refs; describe has inForm/inListRow/isEditable (S19 WhatsApp read-only, S9)', async () => {
+  const o = await open('/whatsapp-like.html');
+  assert.equal(o.ok, true, JSON.stringify(o));
+  const s = await sc.call('snapshot');
+  for (const e of s.result.elements) {
+    assert.equal(typeof e.inForm, 'boolean');
+    assert.equal(typeof e.inListRow, 'boolean');
+    assert.equal(typeof e.isEditable, 'boolean');
+  }
+  const ana = find(s, 'Ana García');
+  const luis = s.result.elements.find((e: any) => e.role === 'row');
+  assert.ok(ana && luis, JSON.stringify(s.result.elements));
+  assert.equal(ana.role, 'listitem');
+  assert.match(luis.name, /Luis Pérez/);
+  const dr = await sc.call('describe', { ref: ana.ref });
+  assert.equal(dr.result.inListRow, true);
+  assert.equal(dr.result.inForm, false);
+  assert.equal(dr.result.isEditable, false);
+  const input = find(s, 'Escribe un mensaje');
+  assert.ok(input);
+  const di = await sc.call('describe', { ref: input.ref });
+  assert.equal(di.result.isEditable, true);
+  assert.equal(di.result.inListRow, false);
+  const btn = find(s, 'Buscar chats');
+  const db = await sc.call('describe', { ref: btn.ref });
+  assert.equal(db.result.inForm, true);
+  assert.equal(db.result.isEditable, false);
+  const send = await sc.call('describe', { ref: find(s, 'Enviar').ref });
+  assert.equal(send.result.inForm, false);
+  const field = s.result.elements.find((e: any) => e.name === 'Buscar' && e.tag === 'input');
+  assert.equal(field.inForm, true);
+  assert.equal(field.isEditable, true);
+});
+
+test('21 clicking a chat row ref changes the message pane (S19)', async () => {
+  await open('/whatsapp-like.html');
+  const s = await sc.call('snapshot');
+  const ana = find(s, 'Ana García');
+  const c = await sc.call('click', { ref: ana.ref });
+  assert.equal(c.ok, true, JSON.stringify(c));
+  const s2 = await sc.call('snapshot');
+  assert.match(s2.result.text, /Conversacion con Ana/);
+});
+
+test('22 interactive elements are prioritized over navigation roles under the 300 cap', async () => {
+  await open('/whatsapp-like.html');
+  await sc.call('snapshot');
+  const s = await sc.call('snapshot');
+  assert.ok(s.result.elements.length <= 300);
+  const iBtn = s.result.elements.findIndex((e: any) => e.tag === 'button');
+  const iRow = s.result.elements.findIndex((e: any) => e.role === 'listitem');
+  assert.ok(iBtn >= 0 && iBtn < iRow);
+});

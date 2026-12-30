@@ -1,0 +1,10 @@
+<!doctype html><html><head><title>Chats</title></head><body>
+<div id="list">
+<div role="listitem" data-chat="Ana" onclick="document.getElementById('pane').textContent='Conversacion con Ana'">Ana García</div>
+<div role="row" data-chat="Luis" onclick="document.getElementById('pane').textContent='Conversacion con Luis'"><div role="gridcell">Luis Pérez</div></div>
+</div>
+<div id="pane">Selecciona un chat</div>
+<div id="msg" contenteditable="true" aria-label="Escribe un mensaje"></div>
+<button type="button" id="send">Enviar</button>
+<form onsubmit="return false"><input type="text" name="q" placeholder="Buscar"><button type="submit">Buscar chats</button></form>
+</body></html>

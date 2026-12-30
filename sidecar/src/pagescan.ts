@@ -4,6 +4,7 @@ export interface ElementInfo {
   ref: string; role: string; name: string; text: string; tag: string; type: string | null;
   href: string | null; formAction: string | null; isSubmit: boolean; isPassword: boolean; isOtp: boolean;
   isHidden: boolean; disabled: boolean;
+  inForm: boolean; inListRow: boolean; isEditable: boolean;
 }
 export interface ScanResult {
   challenge: 'captcha' | '2fa' | 'login' | null;
@@ -109,6 +110,7 @@ export function scan(o: ScanOptions): ScanResult {
     if (tag === 'input') return /^(submit|button|image|reset)$/.test(t) ? 'button' : t === 'checkbox' ? 'checkbox' : t === 'radio' ? 'radio' : 'textbox';
     return 'textbox';
   };
+  const LISTROW_SEL = '[role=listitem],[role=row],[role=gridcell],[role=option],[role=treeitem],li,tr';
   const infoOf = (el: Element, ref: string): ElementInfo => {
     const h = el as any;
     const tag = el.tagName.toLowerCase();
@@ -127,6 +129,9 @@ export function scan(o: ScanOptions): ScanResult {
       tag, type, href: tag === 'a' ? (el as HTMLAnchorElement).href || null : null, formAction,
       isSubmit, isPassword, isOtp, isHidden: tag === 'input' && h.type === 'hidden',
       disabled: !!h.disabled,
+      inForm: !!(h.form || el.closest('form')),
+      inListRow: !!el.closest(LISTROW_SEL),
+      isEditable: (tag === 'input' && !/^(submit|button|reset|image|hidden)$/.test(h.type)) || tag === 'textarea' || tag === 'select' || !!h.isContentEditable,
     };
   };
 
@@ -143,13 +148,19 @@ export function scan(o: ScanOptions): ScanResult {
     if (t.length > o.maxChars || full) { t = t.slice(0, o.maxChars); result.truncated = true; }
     result.text = t;
     const sel = 'a[href], button, input, select, textarea, [role=button], [contenteditable=""], [contenteditable="true"]';
-    for (const el of Array.from(document.querySelectorAll(sel))) {
-      if (result.elements.length >= 300) break;
-      if ((el as HTMLInputElement).type === 'hidden' || !isVisible(el)) continue;
-      let ref = el.getAttribute('data-farrx-ref');
-      if (!ref) { w.__farrxN = (w.__farrxN || 0) + 1; ref = 'e' + w.__farrxN; el.setAttribute('data-farrx-ref', ref); }
-      const i = infoOf(el, ref);
-      result.elements.push(i);
+    const navSel = '[role=listitem], [role=row], [role=gridcell], [role=tab], [role=option], [role=treeitem]';
+    const seen = new Set<Element>();
+    // Interactive elements first, then navigation roles, so the 300 cap never drops inputs/buttons/links.
+    for (const q of [sel, navSel]) {
+      for (const el of Array.from(document.querySelectorAll(q))) {
+        if (result.elements.length >= 300) break;
+        if (seen.has(el)) continue;
+        seen.add(el);
+        if ((el as HTMLInputElement).type === 'hidden' || !isVisible(el)) continue;
+        let ref = el.getAttribute('data-farrx-ref');
+        if (!ref) { w.__farrxN = (w.__farrxN || 0) + 1; ref = 'e' + w.__farrxN; el.setAttribute('data-farrx-ref', ref); }
+        result.elements.push(infoOf(el, ref));
+      }
     }
   }
 

@@ -122,7 +122,7 @@ const handlers: Record<string, (p: Params) => Promise<unknown>> = {
       max = m;
     }
     const s = await runScan({ snapshot: true, maxChars: max });
-    const elements = s.elements.map(({ ref, role, name, tag, type, href, isPassword, isOtp, disabled }) => ({ ref, role, name, tag, type, href, isPassword, isOtp, disabled }));
+    const elements = s.elements.map(({ ref, role, name, tag, type, href, isPassword, isOtp, disabled, inForm, inListRow, isEditable }) => ({ ref, role, name, tag, type, href, isPassword, isOtp, disabled, inForm, inListRow, isEditable }));
     return { page: await pageInfo(s), text: s.text, truncated: s.truncated, elements };
   },
 

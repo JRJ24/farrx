@@ -67,13 +67,15 @@ When `challenge` is not null, the Rust core pauses the task and asks the user to
   "truncated": boolean,
   "elements": [
     { "ref": "e12", "role": "button", "name": "Enviar", "tag": "button", "type": "submit",
-      "href": null, "isPassword": false, "isOtp": false, "disabled": false }
+      "href": null, "isPassword": false, "isOtp": false, "disabled": false,
+      "inForm": true, "inListRow": false, "isEditable": false }
   ]
 }
 ```
 
 - `text` is the **visible** text of the page (`innerText` of `body`). Elements hidden by CSS, `aria-hidden`, zero size, off-screen or with `color` equal to the background are excluded when practical. This reduces hidden prompt injection, but it is **not** the security guarantee: the Rust core still wraps everything as `<datos_no_confiables>`.
-- `elements` lists up to 300 interactive elements (links, buttons, inputs, selects, textareas, `[role=button]`, `[contenteditable]`) with a stable `ref` until the next navigation.
+- `elements` lists up to 300 elements with a stable `ref` until the next navigation. Interactive ones (links, buttons, inputs, selects, textareas, `[role=button]`, `[contenteditable]`) come first and are never displaced by the cap; then navigation elements (`[role=listitem|row|gridcell|tab|option|treeitem]`, e.g. WhatsApp Web chat rows) also get refs so they can be clicked.
+- Every element carries `inForm` (inside a `<form>`), `inListRow` (element or ancestor has role listitem/row/gridcell/option/treeitem, or is inside `li`/`tr`) and `isEditable` (input except button types, textarea, select, contenteditable).
 - The value of a password input is **never** included.
 
 ### `describe` result
@@ -82,7 +84,8 @@ When `challenge` is not null, the Rust core pauses the task and asks the user to
 {
   "ref": "e12", "role": "button", "name": "Enviar", "text": "Enviar",
   "tag": "button", "type": "submit", "href": null, "formAction": "https://…",
-  "isSubmit": true, "isPassword": false, "isOtp": false, "page": Page
+  "isSubmit": true, "isPassword": false, "isOtp": false,
+  "inForm": true, "inListRow": false, "isEditable": false, "page": Page
 }
 ```
 
