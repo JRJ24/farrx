@@ -9,8 +9,8 @@ interface Props {
   onSettings: (s: Settings) => void;
 }
 
-function RemovableList({ items, label, onRemove }: { items: string[]; label: string; onRemove: (i: number) => void }) {
-  if (items.length === 0) return <p className="text-xs text-zinc-500">Ninguno (nada permitido).</p>;
+function RemovableList({ items, label, onRemove, empty = 'Ninguno (nada permitido).' }: { items: string[]; label: string; onRemove: (i: number) => void; empty?: string }) {
+  if (items.length === 0) return <p className="text-xs text-zinc-500">{empty}</p>;
   return (
     <ul className="space-y-1">
       {items.map((it, i) => (
@@ -34,6 +34,8 @@ export function PermissionsPage({ settings, onSettings }: Props) {
   const [folders, setFolders] = useState(settings.allowedFolders);
   const [apps, setApps] = useState(settings.allowedApps);
   const [domains, setDomains] = useState<AllowedDomain[]>(settings.allowedDomains);
+  const [blocked, setBlocked] = useState<string[]>(settings.blockedDomains);
+  const [blockedInput, setBlockedInput] = useState('');
   const [mode, setMode] = useState<ModifyMode>(settings.modifyMode);
   const [appInput, setAppInput] = useState('');
   const [domainInput, setDomainInput] = useState('');
@@ -47,10 +49,11 @@ export function PermissionsPage({ settings, onSettings }: Props) {
     setFolders(settings.allowedFolders);
     setApps(settings.allowedApps);
     setDomains(settings.allowedDomains);
+    setBlocked(settings.blockedDomains);
     setMode(settings.modifyMode);
   }, [settings]);
 
-  const next: Settings = { ...settings, allowedFolders: folders, allowedApps: apps, allowedDomains: domains, modifyMode: mode };
+  const next: Settings = { ...settings, allowedFolders: folders, allowedApps: apps, allowedDomains: domains, blockedDomains: blocked, modifyMode: mode };
   const patch = diffSettings(settings, next);
   const dirty = Object.keys(patch).length > 0;
 
@@ -81,6 +84,15 @@ export function PermissionsPage({ settings, onSettings }: Props) {
     setDomains([...domains, { domain: d, readOnly: domainRO }]);
     setDomainInput('');
     setDomainRO(false);
+  }
+
+  function addBlocked() {
+    const d = normalizeDomain(blockedInput);
+    if (!d) return setFieldError('Dominio no válido. Usa minúsculas y sin esquema, p. ej. tienda.ejemplo.com');
+    if (blocked.includes(d)) return setFieldError('Ese dominio ya está bloqueado.');
+    setFieldError(null);
+    setBlocked([...blocked, d]);
+    setBlockedInput('');
   }
 
   async function save() {
@@ -144,6 +156,20 @@ export function PermissionsPage({ settings, onSettings }: Props) {
         <label className="mt-1 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={domainRO} onChange={(e) => setDomainRO(e.target.checked)} /> Solo lectura
         </label>
+      </Section>
+
+      <Section title="Bloqueados siempre (compras, pagos, banca)">
+        <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-400">
+          Farrx ya bloquea PayPal, Stripe, bancos y páginas de pago conocidas, y esa lista no se puede quitar.
+          Aquí añades más dominios que nunca debe tocar, aunque estén en tu lista permitida; también se vigilan
+          en los datos que se envían a los conectores.
+        </p>
+        <RemovableList items={blocked} label="dominio bloqueado" empty="Ninguno añadido por ti." onRemove={(i) => setBlocked(blocked.filter((_, j) => j !== i))} />
+        <div className="mt-2 flex gap-2">
+          <label className="sr-only" htmlFor="blocked-input">Dominio a bloquear</label>
+          <input id="blocked-input" className={inputCls} value={blockedInput} placeholder="tienda.ejemplo.com" onChange={(e) => setBlockedInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addBlocked())} />
+          <button type="button" className={btnSecondary} onClick={addBlocked}>Bloquear</button>
+        </div>
       </Section>
 
       {fieldError && <div className="mb-3"><Alert tone="amber">{fieldError}</Alert></div>}

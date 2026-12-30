@@ -21,6 +21,7 @@ pub fn default_settings() -> Settings {
         allowed_folders: vec![],
         allowed_apps: vec![],
         allowed_domains: vec![],
+        blocked_domains: vec![],
         theme: ThemeMode::System,
         confirm_screenshots: true,
         shortcuts: Shortcuts {
@@ -84,6 +85,18 @@ impl Settings {
                 ));
             }
         }
+        if self.blocked_domains.len() > 200 {
+            return Err("Demasiados dominios bloqueados (máximo 200).".into());
+        }
+        for d in &mut self.blocked_domains {
+            *d = d.trim().to_lowercase();
+            check_len("Dominio bloqueado", d, 1, 253)?;
+            if d.starts_with('-') || !domain_re().is_match(d) {
+                return Err(format!(
+                    "Dominio bloqueado inválido (ej.: tienda.example.com): «{d}»."
+                ));
+            }
+        }
         self.shortcuts.toggle_window = self.shortcuts.toggle_window.trim().to_string();
         self.shortcuts.stop_all = self.shortcuts.stop_all.trim().to_string();
         check_len("Atajo de ventana", &self.shortcuts.toggle_window, 1, 60)?;
@@ -103,6 +116,7 @@ pub struct SettingsPatch {
     pub allowed_folders: Option<Vec<String>>,
     pub allowed_apps: Option<Vec<String>>,
     pub allowed_domains: Option<Vec<AllowedDomain>>,
+    pub blocked_domains: Option<Vec<String>>,
     pub theme: Option<ThemeMode>,
     pub confirm_screenshots: Option<bool>,
     pub shortcuts: Option<Shortcuts>,
@@ -136,6 +150,9 @@ impl SettingsPatch {
         }
         if let Some(v) = self.allowed_domains {
             s.allowed_domains = v;
+        }
+        if let Some(v) = self.blocked_domains {
+            s.blocked_domains = v;
         }
         if let Some(v) = self.theme {
             s.theme = v;
@@ -263,6 +280,43 @@ mod tests {
         assert_eq!(s.allowed_domains[0].domain, "mail.google.com");
         assert_eq!(s.model, "m");
         assert_eq!(repo.get(), s);
+    }
+
+    #[test]
+    fn blocked_domains_are_normalized_and_persisted() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        assert!(repo.get().blocked_domains.is_empty());
+        let s = repo
+            .update(json!({"blockedDomains": ["  Tienda.Example.COM "]}))
+            .unwrap();
+        assert_eq!(s.blocked_domains, ["tienda.example.com"]);
+        assert_eq!(repo.get().blocked_domains, ["tienda.example.com"]);
+    }
+
+    #[test]
+    fn invalid_blocked_domains_are_rejected_and_stored_data_is_unchanged() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        repo.update(json!({"blockedDomains": ["uno.example"], "maxSteps": 7}))
+            .unwrap();
+        let before = repo.get();
+        for bad in [
+            json!(["not a domain"]),
+            json!(["-a.com"]),
+            json!(["https://a.com/x"]),
+            json!([""]),
+            json!(["sin-punto"]),
+            json!([5]),
+        ] {
+            assert!(repo.update(json!({"blockedDomains": bad})).is_err());
+            assert_eq!(repo.get(), before);
+        }
+        let many: Vec<String> = (0..201).map(|i| format!("d{i}.example")).collect();
+        assert!(repo.update(json!({"blockedDomains": many})).is_err());
+        // A valid field in the same patch is not applied when blockedDomains is invalid.
+        assert!(repo
+            .update(json!({"maxSteps": 9, "blockedDomains": ["bad domain"]}))
+            .is_err());
+        assert_eq!(repo.get(), before);
     }
 
     #[test]

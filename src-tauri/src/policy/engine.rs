@@ -1,7 +1,7 @@
 use url::Url;
 
 use super::paths::{is_path_allowed, normalize_windows_path};
-use super::purchase::{is_financial_url, is_purchase_text};
+use super::purchase::{is_financial_url_with, is_purchase_text, text_has_financial_url};
 use super::types::{Decision, Target, ToolCategory};
 use crate::types::{AllowedDomain, ModifyMode, RiskLevel, Settings};
 
@@ -36,14 +36,15 @@ pub fn evaluate_policy(req: &PolicyRequest<'_>) -> Decision {
     // S5: purchases/payments/banking — before the allowlist so allowlisting cannot unlock them.
     for t in req.targets {
         if let Target::Url(u) = t {
-            if is_financial_url(u) {
+            if is_financial_url_with(u, &req.settings.blocked_domains) {
                 return deny(PURCHASE_DENIAL);
             }
         }
     }
     if matches!(req.category, ToolCategory::Web | ToolCategory::Connector) {
         if let Some(text) = req.action_text {
-            if is_purchase_text(text) {
+            if is_purchase_text(text) || text_has_financial_url(text, &req.settings.blocked_domains)
+            {
                 return deny(PURCHASE_DENIAL);
             }
         }
@@ -448,6 +449,66 @@ mod tests {
     #[test]
     fn denies_payment_domains_even_if_the_user_allowlisted_them() {
         assert_eq!(web("https://www.paypal.com/signin").kind(), "deny");
+    }
+
+    #[test]
+    fn user_blocked_domains_deny_even_allowlisted_domains() {
+        let s = Settings {
+            allowed_domains: vec![AllowedDomain {
+                domain: "tienda.example.com".into(),
+                read_only: false,
+            }],
+            blocked_domains: vec!["example.com".into()],
+            ..settings(ModifyMode::Confirm)
+        };
+        assert_eq!(
+            web("https://tienda.example.com/x")
+                .settings(s.clone())
+                .kind(),
+            "deny"
+        );
+        // Without the entry the same URL is allowed to be read.
+        let free = Settings {
+            blocked_domains: vec![],
+            ..s
+        };
+        assert_eq!(
+            web("https://tienda.example.com/x").settings(free).kind(),
+            "allow"
+        );
+    }
+
+    #[test]
+    fn user_blocked_domains_apply_to_urls_inside_connector_arguments() {
+        let s = Settings {
+            blocked_domains: vec!["pagos.example.org".into()],
+            ..settings(ModifyMode::Confirm)
+        };
+        let c = Case::new(vec![])
+            .level(RiskLevel::Read)
+            .cat(ToolCategory::Connector)
+            .settings(s)
+            .text("mcp_x_fetch {\"url\":\"https://www.pagos.example.org/a\"}");
+        assert_eq!(c.kind(), "deny");
+        let ok = Case::new(vec![])
+            .level(RiskLevel::Read)
+            .cat(ToolCategory::Connector)
+            .text("mcp_x_fetch {\"url\":\"https://example.net/a\"}");
+        assert_eq!(ok.kind(), "allow");
+    }
+
+    #[test]
+    fn connector_arguments_with_financial_urls_or_purchase_text_are_denied() {
+        let bank = Case::new(vec![])
+            .level(RiskLevel::Read)
+            .cat(ToolCategory::Connector)
+            .text("mcp_x_fetch {\"url\":\"https://www.paypal.com/send\"}");
+        assert_eq!(bank.kind(), "deny");
+        let buy = Case::new(vec![])
+            .level(RiskLevel::Read)
+            .cat(ToolCategory::Connector)
+            .text("mcp_x_do {\"label\":\"Comprar ahora\"}");
+        assert_eq!(buy.kind(), "deny");
     }
 
     #[test]

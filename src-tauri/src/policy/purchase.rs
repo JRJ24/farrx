@@ -51,19 +51,39 @@ fn host_matches(host: &str, domain: &str) -> bool {
 }
 
 pub fn is_financial_url(raw_url: &str) -> bool {
+    is_financial_url_with(raw_url, &[])
+}
+
+/// Like [`is_financial_url`] plus the domains the user added in settings (`blockedDomains`).
+/// The built-in rules always apply: the user list can only add to them.
+pub fn is_financial_url_with(raw_url: &str, user_blocked: &[String]) -> bool {
     let Ok(parsed) = Url::parse(raw_url) else {
         return false;
     };
     let host = parsed.host_str().unwrap_or("").to_lowercase();
-    if PAYMENT_DOMAINS.iter().any(|d| host_matches(&host, d)) {
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    if PAYMENT_DOMAINS.iter().any(|d| host_matches(host, d))
+        || user_blocked
+            .iter()
+            .any(|d| host_matches(host, &d.trim().to_lowercase()))
+    {
         return true;
     }
+    let host = host.to_string();
     static BANK: OnceLock<Regex> = OnceLock::new();
     static PATH: OnceLock<Regex> = OnceLock::new();
     static FRAGMENT: OnceLock<Regex> = OnceLock::new();
     re(&BANK, BANKING_HOST).is_match(&host)
         || re(&FRAGMENT, BANKING_FRAGMENT).is_match(&host)
         || re(&PATH, PURCHASE_PATH).is_match(parsed.path())
+}
+
+/// True if any http(s) URL written inside `text` (tool arguments) is financial.
+pub fn text_has_financial_url(text: &str, user_blocked: &[String]) -> bool {
+    static URL: OnceLock<Regex> = OnceLock::new();
+    re(&URL, r#"(?i)https?://[^\s"'<>\\]+"#)
+        .find_iter(text)
+        .any(|m| is_financial_url_with(m.as_str(), user_blocked))
 }
 
 pub fn is_purchase_text(text: &str) -> bool {
@@ -80,6 +100,40 @@ mod tests {
         assert!(is_financial_url("https://www.paypal.com/signin"));
         assert!(is_financial_url("https://checkout.stripe.com/x"));
         assert!(!is_financial_url("https://notpaypal.com/"));
+    }
+
+    #[test]
+    fn user_blocked_domains_extend_but_never_replace_the_built_in_list() {
+        let extra = vec!["tienda.example".to_string()];
+        assert!(is_financial_url_with(
+            "https://www.tienda.example/x",
+            &extra
+        ));
+        assert!(!is_financial_url_with(
+            "https://othertienda.example/x",
+            &extra
+        ));
+        assert!(!is_financial_url_with("https://app.asana.com/", &extra));
+        assert!(is_financial_url_with("https://www.paypal.com/", &[]));
+        assert!(is_financial_url_with("https://www.paypal.com/", &extra));
+    }
+
+    #[test]
+    fn finds_financial_urls_inside_free_text() {
+        let extra = vec!["tienda.example".to_string()];
+        assert!(text_has_financial_url(
+            "go https://www.paypal.com/x now",
+            &[]
+        ));
+        assert!(text_has_financial_url(
+            "{\"u\":\"https://a.tienda.example/p\"}",
+            &extra
+        ));
+        assert!(!text_has_financial_url(
+            "{\"u\":\"https://a.tienda.example/p\"}",
+            &[]
+        ));
+        assert!(!text_has_financial_url("sin enlaces", &extra));
     }
 
     #[test]

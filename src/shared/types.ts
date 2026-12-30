@@ -26,6 +26,8 @@ export interface Settings {
   allowedFolders: string[];
   allowedApps: string[];
   allowedDomains: AllowedDomain[];
+  /** Extra purchase/payment/banking domains the user blocks (added to the built-in list). */
+  blockedDomains: string[];
   theme: ThemeMode;
   /** Ask before a screenshot is sent to the API (Phase 5 uses it). */
   confirmScreenshots: boolean;
@@ -122,4 +124,62 @@ export interface SecretsStatus {
 export interface ShortcutStatus {
   toggleWindow: boolean;
   stopAll: boolean;
+}
+
+export type ConnectorKind = 'stdio' | 'http';
+
+/** What the UI sends to add or update a connector. It NEVER carries secret values. */
+export interface ConnectorEnvInput {
+  name: string;
+  /** Empty for secrets. */
+  value: string;
+  secret: boolean;
+}
+
+export interface ConnectorInput {
+  /** Omitted when adding. */
+  id?: string;
+  name: string;
+  kind: ConnectorKind;
+  command?: string;
+  args: string[];
+  env: ConnectorEnvInput[];
+  url?: string;
+  enabled: boolean;
+}
+
+export interface ConnectorEnvView extends ConnectorEnvInput {
+  /** Secrets only: a value is stored ("configurada"). The value is never returned. */
+  configured: boolean;
+}
+
+export interface ConnectorToolView {
+  /** Name on the server. */
+  name: string;
+  /** Name the agent sees: mcp_<connector>_<tool>. */
+  agentName: string;
+  description: string;
+  /** The level the USER chose (default dangerous). */
+  level: RiskLevel;
+  /** Server annotations: a suggestion only, the server is untrusted. */
+  readOnlyHint: boolean | null;
+  destructiveHint: boolean | null;
+  openWorldHint: boolean | null;
+}
+
+export interface ConnectorView {
+  id: string;
+  name: string;
+  slug: string;
+  kind: ConnectorKind;
+  command: string | null;
+  args: string[];
+  env: ConnectorEnvView[];
+  url: string | null;
+  enabled: boolean;
+  /** HTTP only: a bearer key is stored. */
+  apiKeyConfigured: boolean;
+  connected: boolean;
+  lastError: string | null;
+  tools: ConnectorToolView[];
 }

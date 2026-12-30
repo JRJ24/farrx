@@ -17,6 +17,12 @@ const COMMANDS: &[&str] = &[
     "window_set_pinned",
     "dialog_pick_folder",
     "browser_open_login",
+    "connectors_list",
+    "connectors_save",
+    "connectors_remove",
+    "connectors_set_secret",
+    "connectors_test",
+    "connectors_set_tool_level",
 ];
 
 fn main() {

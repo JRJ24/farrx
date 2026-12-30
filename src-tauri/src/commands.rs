@@ -1,4 +1,4 @@
-//! The 17 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
+//! The 23 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
 //! its input and returns `Result<T, String>` with a Spanish message on error.
 
 use std::sync::{Arc, Mutex};
@@ -11,13 +11,14 @@ use tauri_plugin_dialog::DialogExt;
 use crate::agent::AgentRunner;
 use crate::browser::BrowserBridge;
 use crate::confirm::ConfirmationBroker;
+use crate::connectors::{ConnectorInput, ConnectorManager, ConnectorView, ToolView};
 use crate::secrets::SecretStore;
 use crate::shortcuts;
 use crate::storage::{AuditRepo, ConversationsRepo, SettingsRepo};
 use crate::types::*;
 use crate::validation::*;
 
-pub const COMMANDS: [&str; 17] = [
+pub const COMMANDS: [&str; 23] = [
     "chat_send",
     "chat_list_conversations",
     "chat_get_messages",
@@ -35,6 +36,12 @@ pub const COMMANDS: [&str; 17] = [
     "window_set_pinned",
     "dialog_pick_folder",
     "browser_open_login",
+    "connectors_list",
+    "connectors_save",
+    "connectors_remove",
+    "connectors_set_secret",
+    "connectors_test",
+    "connectors_set_tool_level",
 ];
 
 pub struct AppState {
@@ -45,6 +52,7 @@ pub struct AppState {
     pub conversations: ConversationsRepo,
     pub secrets: Arc<SecretStore>,
     pub browser: Arc<BrowserBridge>,
+    pub connectors: Arc<ConnectorManager>,
     pub shortcut_status: Mutex<ShortcutStatus>,
 }
 
@@ -231,6 +239,65 @@ pub async fn browser_open_login(
         .open_login(url)
         .await
         .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- connectors (S20)
+// Only the user (through the UI) manages connectors: none of these is an agent tool.
+
+#[tauri::command]
+pub fn connectors_list(state: State<'_, AppState>) -> Result<Vec<ConnectorView>, String> {
+    state.connectors.list()
+}
+
+#[tauri::command]
+pub async fn connectors_save(
+    state: State<'_, AppState>,
+    input: Value,
+) -> Result<ConnectorView, String> {
+    let input: ConnectorInput = serde_json::from_value(input).map_err(|_| {
+        "Conector no válido: hay un campo desconocido o con un tipo incorrecto.".to_string()
+    })?;
+    state.connectors.save(input).await
+}
+
+#[tauri::command]
+pub async fn connectors_remove(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    validate_uuid(&id)?;
+    state.connectors.remove(&id).await
+}
+
+/// Write-only: stores (or, when empty, clears) a credential; it is never returned.
+#[tauri::command]
+pub async fn connectors_set_secret(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+    value: String,
+) -> Result<ConnectorView, String> {
+    validate_uuid(&id)?;
+    validate_secret_name(&name)?;
+    state.connectors.set_secret(&id, &name, &value).await
+}
+
+#[tauri::command]
+pub async fn connectors_test(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ToolView>, String> {
+    validate_uuid(&id)?;
+    state.connectors.test(&id).await
+}
+
+#[tauri::command]
+pub fn connectors_set_tool_level(
+    state: State<'_, AppState>,
+    id: String,
+    tool: String,
+    level: RiskLevel,
+) -> Result<ConnectorView, String> {
+    validate_uuid(&id)?;
+    validate_tool_name(&tool)?;
+    state.connectors.set_tool_level(&id, &tool, level)
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ import { chatReducer, initialChatState, isRunning } from './lib/chat-state';
 import { resolveDark } from './lib/theme';
 import { ActivityPage } from './pages/ActivityPage';
 import { ChatPage } from './pages/ChatPage';
+import { ConnectorsPage } from './pages/ConnectorsPage';
 import { PermissionsPage } from './pages/PermissionsPage';
 import { RoutinesPage } from './pages/RoutinesPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -92,6 +93,7 @@ export function App() {
             {screen === 'activity' && <ActivityPage />}
             {screen === 'routines' && <RoutinesPage />}
             {screen === 'permissions' && <PermissionsPage settings={settings} onSettings={setSettings} />}
+            {screen === 'connectors' && <ConnectorsPage />}
             {screen === 'settings' && <SettingsPage settings={settings} onSettings={setSettings} />}
           </>
         )}

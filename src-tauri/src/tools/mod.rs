@@ -17,7 +17,7 @@ use crate::emitter::Emitter;
 use crate::policy::{Target, ToolCategory};
 use crate::types::{AgentEvent, PlanStep, RiskLevel, Settings};
 
-pub use registry::ToolRegistry;
+pub use registry::{ToolRegistry, ToolSource};
 
 /// The visible plan of a task (S3). Changing it notifies the UI.
 pub struct PlanHandle {

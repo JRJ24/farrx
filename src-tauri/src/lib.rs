@@ -4,6 +4,7 @@ pub mod agent;
 pub mod browser;
 pub mod commands;
 pub mod confirm;
+pub mod connectors;
 pub mod emitter;
 pub mod llm;
 pub mod policy;
@@ -24,10 +25,11 @@ use agent::{AgentRunner, RunnerDeps};
 use browser::{BridgeConfig, BrowserBridge};
 use commands::AppState;
 use confirm::ConfirmationBroker;
+use connectors::{ConnectorManager, ConnectorTools};
 use emitter::Emitter;
 use llm::anthropic::AnthropicProvider;
 use secrets::SecretStore;
-use storage::{open_database, AuditRepo, ConversationsRepo, SettingsRepo};
+use storage::{open_database, AuditRepo, ConnectorStore, ConversationsRepo, SettingsRepo};
 use tools::ToolRegistry;
 use types::{AgentEvent, ShortcutStatus};
 
@@ -120,10 +122,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     };
     let settings = SettingsRepo::new(db.clone());
     let audit = AuditRepo::new(db.clone());
+    let connectors = ConnectorManager::new(ConnectorStore::new(db.clone()), secret_store.clone());
     let conversations = ConversationsRepo::new(db);
     let runner = AgentRunner::new(RunnerDeps {
         provider: Arc::new(AnthropicProvider::new(credential_source)),
-        registry: Arc::new(build_registry(&handle, browser.clone())?),
+        registry: Arc::new(build_registry(
+            &handle,
+            browser.clone(),
+            connectors.clone(),
+        )?),
         broker: broker.clone(),
         emitter,
         settings: settings.clone(),
@@ -139,6 +146,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         conversations,
         secrets: secret_store,
         browser,
+        connectors,
         shortcut_status: Mutex::new(ShortcutStatus {
             toggle_window: false,
             stop_all: false,
@@ -167,7 +175,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -197,9 +205,22 @@ pub fn run() {
             commands::window_set_pinned,
             commands::dialog_pick_folder,
             commands::browser_open_login,
+            commands::connectors_list,
+            commands::connectors_save,
+            commands::connectors_remove,
+            commands::connectors_set_secret,
+            commands::connectors_test,
+            commands::connectors_set_tool_level,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error al iniciar Farrx");
+    app.run(|handle, event| {
+        // No connector process may outlive the app (S12).
+        if let tauri::RunEvent::Exit = event {
+            let connectors = handle.state::<AppState>().connectors.clone();
+            tauri::async_runtime::block_on(connectors.shutdown());
+        }
+    });
 }
 
 /// Desktop notifications through the Tauri notification plugin.
@@ -222,11 +243,14 @@ impl tools::Notifier for TauriNotifier {
 fn build_registry(
     handle: &tauri::AppHandle,
     browser: Arc<BrowserBridge>,
+    connectors: Arc<ConnectorManager>,
 ) -> Result<ToolRegistry, String> {
     let mut registry = ToolRegistry::with_agent_tools();
     tools::fs::register(&mut registry)?;
     tools::system::register(&mut registry, Arc::new(TauriNotifier(handle.clone())))?;
     tools::web::register(&mut registry, browser)?;
+    // Connector tools appear and disappear as the user changes connectors (S20).
+    registry.add_source(Arc::new(ConnectorTools(connectors)));
     Ok(registry)
 }
 

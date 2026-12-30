@@ -53,3 +53,13 @@ describe('format and theme', () => {
     expect(resolveDark('system', false)).toBe(false);
   });
 });
+
+describe('blocked domains setting', () => {
+  it('defaults to empty and is part of the settings diff', () => {
+    const a = defaultSettings();
+    expect(a.blockedDomains).toEqual([]);
+    expect(diffSettings(a, { ...a, blockedDomains: ['tienda.example.com'] })).toEqual({
+      blockedDomains: ['tienda.example.com'],
+    });
+  });
+});

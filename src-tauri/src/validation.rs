@@ -48,9 +48,44 @@ pub fn validate_api_key(key: &str) -> Result<String, String> {
     Ok(k.to_string())
 }
 
+/// Name of a connector secret: `apiKey` or an environment variable name.
+pub fn validate_secret_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err("Nombre de secreto no válido.".into())
+    }
+}
+
+/// Name of a tool announced by a connector's server.
+pub fn validate_tool_name(name: &str) -> Result<(), String> {
+    let n = name.chars().count();
+    if (1..=128).contains(&n) && !name.chars().any(char::is_control) {
+        Ok(())
+    } else {
+        Err("Nombre de herramienta no válido.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connector_names_are_validated() {
+        assert!(validate_secret_name("apiKey").is_ok());
+        assert!(validate_secret_name("GITHUB_TOKEN").is_ok());
+        for bad in ["", "a b", "../x", "a.b", &"x".repeat(65)] {
+            assert!(validate_secret_name(bad).is_err(), "{bad}");
+        }
+        assert!(validate_tool_name("Do-Thing!").is_ok());
+        assert!(validate_tool_name("").is_err());
+        assert!(validate_tool_name("a\nb").is_err());
+        assert!(validate_tool_name(&"x".repeat(129)).is_err());
+    }
 
     #[test]
     fn text_is_trimmed_and_bounded() {

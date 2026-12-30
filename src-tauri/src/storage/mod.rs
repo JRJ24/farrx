@@ -1,11 +1,13 @@
 //! Local SQLite persistence (S2, S13): settings, history, audit and egress logs.
 
 pub mod audit;
+pub mod connectors;
 pub mod conversations;
 pub mod db;
 pub mod settings;
 
 pub use audit::{AuditInput, AuditRepo};
+pub use connectors::ConnectorStore;
 pub use conversations::ConversationsRepo;
 pub use db::{now_iso, open_database, open_memory, Db};
 pub use settings::{SettingsPatch, SettingsRepo};

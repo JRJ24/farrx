@@ -10,6 +10,10 @@
  */
 import type {
   AuditEntry,
+  ConnectorInput,
+  ConnectorToolView,
+  ConnectorView,
+  RiskLevel,
   ChatMessageView,
   ConversationSummary,
   EgressEntry,
@@ -41,6 +45,17 @@ export interface Commands {
   dialog_pick_folder: { args: Record<string, never>; result: string | null };
   /** Opens plain Edge on the Farrx profile for manual sign-in (no automation). `url` defaults to Google accounts. */
   browser_open_login: { args: { url?: string }; result: null };
+  /** Connectors the user added (MCP servers). Secret values are never returned. */
+  connectors_list: { args: Record<string, never>; result: ConnectorView[] };
+  /** Add (no id) or update (id) a connector. Validated in Rust; carries no secrets. */
+  connectors_save: { args: { input: ConnectorInput }; result: ConnectorView };
+  connectors_remove: { args: { id: string }; result: null };
+  /** Write-only. `name` is "apiKey" (http) or the name of a secret env var (stdio). Empty value clears it. */
+  connectors_set_secret: { args: { id: string; name: string; value: string }; result: ConnectorView };
+  /** Connects and lists the tools with their current level. */
+  connectors_test: { args: { id: string }; result: ConnectorToolView[] };
+  /** `tool` is the name on the server. */
+  connectors_set_tool_level: { args: { id: string; tool: string; level: RiskLevel }; result: ConnectorView };
 }
 
 export type CommandName = keyof Commands;
@@ -62,4 +77,10 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'window_set_pinned',
   'dialog_pick_folder',
   'browser_open_login',
+  'connectors_list',
+  'connectors_save',
+  'connectors_remove',
+  'connectors_set_secret',
+  'connectors_test',
+  'connectors_set_tool_level',
 ];

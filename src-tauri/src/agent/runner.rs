@@ -231,7 +231,13 @@ impl AgentRunner {
             Err(e) => return (TaskStatus::Failed, e.to_string()),
         };
         let system = system_prompt();
-        let tools = d.registry.specs();
+        // Connector tools can change between tasks (S20): every task gets its own snapshot.
+        // Connecting may take a while, so Stop must work here too.
+        let registry = tokio::select! {
+            r = d.registry.snapshot(cancel) => r,
+            _ = cancel.cancelled() => return stopped(),
+        };
+        let tools = registry.specs();
         let mut steps: i64 = 0;
         let mut cost = 0.0_f64;
         let mut tainted = false;
@@ -364,6 +370,7 @@ impl AgentRunner {
                 }
                 let run = self
                     .run_tool(
+                        &registry,
                         task_id,
                         &settings,
                         &plan,
@@ -484,6 +491,7 @@ impl AgentRunner {
     #[allow(clippy::too_many_arguments)]
     async fn run_tool(
         &self,
+        registry: &ToolRegistry,
         task_id: &str,
         settings: &Settings,
         plan: &Arc<PlanHandle>,
@@ -521,7 +529,7 @@ impl AgentRunner {
             });
         };
 
-        let Some(tool) = d.registry.get(name) else {
+        let Some(tool) = registry.get(name) else {
             let msg = format!("La herramienta «{}» no existe.", clip(name, 64));
             audit(
                 "Herramienta desconocida",

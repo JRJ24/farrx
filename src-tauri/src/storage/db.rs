@@ -65,6 +65,27 @@ const MIGRATIONS: &[&str] = &[
     summary TEXT NOT NULL
   );
   ",
+    // 2: connectors (S20) and the level the user chose per tool (S4)
+    "
+  CREATE TABLE connectors (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('stdio', 'http')),
+    command TEXT,
+    args_json TEXT NOT NULL,
+    env_json TEXT NOT NULL,
+    url TEXT,
+    enabled INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE connector_tool_levels (
+    connector_id TEXT NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,
+    tool TEXT NOT NULL,
+    level TEXT NOT NULL CHECK (level IN ('read', 'modify', 'dangerous', 'blocked')),
+    PRIMARY KEY (connector_id, tool)
+  );
+  ",
 ];
 
 pub fn open_database(file: &Path) -> Result<Db, StorageError> {

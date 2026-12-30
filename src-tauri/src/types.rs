@@ -52,6 +52,8 @@ pub struct Settings {
     pub allowed_folders: Vec<String>,
     pub allowed_apps: Vec<String>,
     pub allowed_domains: Vec<AllowedDomain>,
+    /// Extra purchase/payment/banking domains the user blocks; added to the built-in list.
+    pub blocked_domains: Vec<String>,
     pub theme: ThemeMode,
     pub confirm_screenshots: bool,
     pub shortcuts: Shortcuts,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connectors-remove"
+description = "Enables the connectors_remove command without any pre-configured scope."
+commands.allow = ["connectors_remove"]
+
+[[permission]]
+identifier = "deny-connectors-remove"
+description = "Denies the connectors_remove command without any pre-configured scope."
+commands.deny = ["connectors_remove"]

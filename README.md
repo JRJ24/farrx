@@ -95,6 +95,18 @@ Reglas de `shell_run`: siempre pide confirmación; el directorio de trabajo debe
 3. Farrx lista la carpeta, muestra el plan y pide **una** confirmación con todos los movimientos (origen → destino).
 4. Al aprobar, mueve los archivos a subcarpetas, comprueba el resultado y te informa. Si rechazas, no se mueve nada.
 
+## Conectores (MCP y APIs)
+
+Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotocol.io) y el asistente los prefiere al navegador. El asistente **no puede** añadir ni cambiar conectores.
+
+- **Programa local (stdio)**: *Programa* + *Argumentos* (uno por línea) + variables de entorno. El programa es la ruta **absoluta** de un `.exe`, `.cmd` o `.bat` que existe, o uno de `npx`, `node`, `uvx`, `python`, que Farrx busca solo en carpetas de instalación fijas (`Program Files\nodejs`, `%USERPROFILE%\.local\bin`, `%USERPROFILE%\.cargo\bin`, `Python3*`), nunca en el directorio actual ni en un `PATH` arbitrario. Nunca es una línea de shell: se rechazan rutas relativas, UNC y `& | < > ^ % ! " ; \``. El proceso arranca con un entorno limpio (sin las variables de Farrx) y se cierra, con todo su árbol de procesos, al desactivar o quitar el conector, al pulsar *Detener* durante una llamada y al salir de la app.
+- **Servicio web (HTTP)**: URL `https://` (Streamable HTTP) y, si hace falta, una clave de API (*bearer*).
+- **Claves**: se guardan cifradas con Windows (DPAPI), son de solo escritura y la pantalla solo muestra «configurada». No aparecen en el registro, en los datos enviados ni en lo que ve el modelo.
+- **Herramientas**: *Probar conexión* lista las herramientas; cada una se ofrece al asistente como `mcp_<conector>_<herramienta>`. El nivel lo eliges **tú** por herramienta: *Leer*, *Modificar*, *Preguntar siempre* (por defecto) o *Bloqueada*. Las anotaciones del servidor (`readOnlyHint`, `destructiveHint`) solo se muestran como sugerencia: el servidor no es de confianza. Cambiar el programa o la URL de un conector reinicia sus niveles a *Preguntar siempre*.
+- **Datos, no instrucciones**: lo que responde un servidor llega al modelo como `<datos_no_confiables>` y marca la tarea como «con contenido externo».
+- **Compras**: los argumentos de cada llamada pasan por la guarda de compras/pagos/banca (texto y URLs); la lista integrada más tus *Bloqueados siempre* (Permisos) siempre se aplican.
+- Las conexiones son perezosas (la primera tarea que las necesita o *Probar conexión*), cada llamada tiene un tiempo máximo de 60 s y se cancela con *Detener*.
+
 ## Seguridad
 
 | Nivel | Ejemplos | Qué pasa |
@@ -128,6 +140,7 @@ Reglas de `shell_run`: siempre pide confirmación; el directorio de trabajo debe
 | Máximo de pasos por tarea | 40 | Configuración |
 | Gasto máximo por tarea | US$ 1 | Configuración |
 | Modificar | Confirmar | Permisos |
+| Bloqueados siempre (compras, pagos, banca) | vacío; se suma a la lista integrada, que no se puede quitar | Permisos |
 | Tema | Sistema | Configuración |
 | Atajos | `Control+Alt+Space` (mostrar), `Control+Alt+X` (detener) | Configuración |
 
@@ -138,6 +151,6 @@ Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 | Función | Fase |
 |---|---|
 | Archivos, apps, comandos, portapapeles, notificaciones | 2 — hecha, pendiente de tu aprobación |
-| Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API | 3 |
+| Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API (hechos, ver arriba) | 3 |
 | Rutinas programadas, memoria editable, voz | 4 |
 | Control visual (UI Automation, capturas, ratón/teclado), instalador firmado, actualizaciones | 5 |

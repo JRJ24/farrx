@@ -57,6 +57,58 @@ impl SecretStore {
         }
     }
 
+    fn named_file(&self, name: &str) -> Result<PathBuf, String> {
+        let valid = !name.is_empty()
+            && name.len() <= 160
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !valid {
+            return Err("Nombre de secreto no válido.".into());
+        }
+        Ok(self.dir.join(format!("secret-{name}.bin")))
+    }
+
+    fn named_entropy(name: &str) -> Vec<u8> {
+        format!("farrx-named-secret-v1:{name}").into_bytes()
+    }
+
+    /// Named secrets (connector API keys and env values). Same DPAPI protection as the
+    /// model key, bound to the secret name. Never returned to the UI.
+    pub fn set_named(&self, name: &str, value: &str) -> Result<(), String> {
+        let file = self.named_file(name)?;
+        if !Self::encryption_available() {
+            return Err(
+                "El cifrado del sistema no está disponible: no se guardará el secreto.".into(),
+            );
+        }
+        let blob = dpapi::protect(value.as_bytes(), &Self::named_entropy(name))?;
+        fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("No se pudo crear la carpeta de datos: {e}"))?;
+        let tmp = file.with_extension("bin.tmp");
+        fs::write(&tmp, blob).map_err(|e| format!("No se pudo guardar el secreto: {e}"))?;
+        fs::rename(&tmp, file).map_err(|e| format!("No se pudo guardar el secreto: {e}"))
+    }
+
+    pub fn has_named(&self, name: &str) -> bool {
+        self.named_file(name).is_ok_and(|f| f.is_file())
+    }
+
+    pub fn clear_named(&self, name: &str) -> Result<(), String> {
+        match fs::remove_file(self.named_file(name)?) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("No se pudo borrar el secreto: {e}")),
+        }
+    }
+
+    /// Internal use only (connector launch). Never expose through a command.
+    pub fn get_named(&self, name: &str) -> Option<String> {
+        let blob = fs::read(self.named_file(name).ok()?).ok()?;
+        let plain = dpapi::unprotect(&blob, &Self::named_entropy(name)).ok()?;
+        String::from_utf8(plain).ok()
+    }
+
     /// Internal use only (the LLM provider). Never expose through a command.
     pub fn api_key(&self) -> Option<String> {
         let blob = fs::read(self.file()).ok()?;
@@ -199,6 +251,46 @@ mod tests {
             .set_api_key("sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ")
             .is_err());
         assert!(!store.status().api_key_configured);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn named_secret_names_are_validated() {
+        let dir = temp_dir();
+        let store = SecretStore::new(dir.clone());
+        for bad in ["", "../x", "a/b", "a b", "a\\b", &"x".repeat(161)] {
+            assert!(store.set_named(bad, "v").is_err(), "{bad}");
+            assert!(!store.has_named(bad));
+            assert_eq!(store.get_named(bad), None);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn named_secrets_are_encrypted_independent_and_clearable() {
+        let dir = temp_dir();
+        let store = SecretStore::new(dir.clone());
+        store
+            .set_named("connector.a.apiKey", "tok-AAAAAAAAAAAAAAAA")
+            .unwrap();
+        store
+            .set_named("connector.b.apiKey", "tok-BBBBBBBBBBBBBBBB")
+            .unwrap();
+        let raw = fs::read(dir.join("secret-connector.a.apiKey.bin")).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("AAAAAAAA"));
+        assert_eq!(
+            store.get_named("connector.a.apiKey").as_deref(),
+            Some("tok-AAAAAAAAAAAAAAAA")
+        );
+        assert!(store.has_named("connector.b.apiKey"));
+        // The model key is a different secret.
+        assert!(!store.status().api_key_configured);
+        store.clear_named("connector.a.apiKey").unwrap();
+        store.clear_named("connector.a.apiKey").unwrap();
+        assert_eq!(store.get_named("connector.a.apiKey"), None);
+        assert!(store.has_named("connector.b.apiKey"));
         let _ = fs::remove_dir_all(dir);
     }
 
