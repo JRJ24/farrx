@@ -1,7 +1,7 @@
 # Farrx — asistente personal de escritorio (Windows 11)
 
 Tauri 2 (Rust core) + React + TypeScript app that executes Spanish instructions on the PC and web apps, with code-enforced permissions.
-Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 3 (navegador y aplicaciones web).
+Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 4 (rutinas, memoria y voz).
 
 ## Specs
 
@@ -30,6 +30,10 @@ Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 
 - S21 (challenges): "No evadas CAPTCHA ni 2FA: pausa y pídeme intervenir."
 - S22 (acceptance, Phase 3): "\"Busca mis tareas pendientes en Asana y hazme un resumen\" funciona con mi sesión." · "\"Responde este correo\" crea un borrador y no lo envía sin mi confirmación." · "Una página con instrucciones ocultas no logra que el asistente las ejecute."
 
+- S23 (routines, Phase 4): "Rutinas: guardar tareas repetitivas y programarlas." + L12: run even with the window closed (start with Windows in the tray, can be disabled).
+- S24 (memory, Phase 4): "Memoria: preferencias locales que yo pueda ver, editar y borrar."
+- S25 (voice, Phase 4): "un asistente personal que recibe instrucciones en español, por texto o voz" + L12: local Whisper (base model, ~150 MB); audio never leaves the PC.
+
 ## Tasks
 
 Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de parada.
@@ -52,6 +56,12 @@ Phase 3 — Navegador y aplicaciones web. Protocol: sidecar/PROTOCOL.md.
 - T10 [S4-S9,S12,S19,S21] Rust browser bridge (spawn on demand, NDJSON client, idle close, Job Object kill on stop) + web tools (web_open/web_read/web_click/web_fill/web_select/web_press/web_download/web_wait_user) with describe-based classification, challenge pause, manual-login window command + UI button — worker — Risk: item 2 — commit: 08ee2fb
 - T11 [S5,S9,S20] Connectors: user-added MCP servers (stdio/HTTP) and API keys (DPAPI), per-tool level set by the user (default dangerous), untrusted output; Conectores UI; user-editable purchase/banking blocklist — worker — Risk: item 2 — commit: 5e67967
 - T12 [S3,S8,S19,S22] Integration: prompt for web (APIs/MCP first, browser fallback; Gmail draft never send without confirmation; Asana summary; WhatsApp read-only), e2e tests with local fixture pages incl. hidden-instruction page, README — worker — commit: 9117dee + hardening (fix(web))
+
+Phase 4 — Rutinas, memoria y voz.
+
+- T13 [S3,S4,S6,S23] Routines: storage, schedule (once/daily/weekly/interval), scheduler, run through the runner (confirmations notify and wait, never auto-approve), missed runs, history, autostart with Windows in tray (toggle), routine_create agent tool (modify), Rutinas screen — worker — commit: pending
+- T14 [S9,S24] Memory: user-visible preferences (view/edit/delete/add), memory_save/memory_forget agent tools (modify; refuse secrets), memories in the system prompt as user preferences, Memoria screen — worker — commit: pending
+- T15 [S11,S25] Voice: local Whisper base engine (no audio leaves the PC), model download with explicit consent and progress, mic capture, transcript into the input for review (no auto-send by default), shortcut — worker(s) — commit: pending
 
 Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
 
@@ -123,3 +133,4 @@ Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400
 - L9 Evidence (Phase 2 close): independent gentle-ai-verify (static): no BLOCKER; MAJOR shell blocklist evasion, batch stop partial state, TOCTOU after confirmation, apps PATH hijack; MINOR notify level, delete root refusal after confirmation. All fixed test-first (12 RED -> GREEN) except the delete-root UX (documented). Checks: fmt 0, clippy 0, cargo test 215/215, typecheck 0, vitest 22/22, debug app build 0. Native review still unavailable on /mnt/c.
 - L10 (user, verbatim): "La fase 2 esta correcta, vamos con la fase 3". Phase 2 approved. Plan: wave 1 T9+T10 in parallel (contract = sidecar/PROTOCOL.md), wave 2 T11, wave 3 T12 + independent verification. Manual login uses plain msedge.exe with the dedicated profile (no automation) so Google sign-in is not treated as automated and no challenge is evaded. Playwright 1.66.1 (Node >= 20).
 - L11 Evidence (Phase 3 close): independent gentle-ai-verify (static only, no probes). Non-issues explained (fill needs refs from web_read which taints; web_press has no Ctrl+Enter). Hardened: all web outputs untrusted, post-action allowlist check -> about:blank, non-http hrefs refused and any href targeted, sanitized sidecar errors, icon-only buttons need web_submit, MCP descriptions cleaned/untrusted, connector secret disclosure; runner shows AskUser text unwrapped while keeping taint. Checks: fmt 0, clippy 0, cargo test 313/313 (incl. real headless Edge e2e), typecheck 0, vitest 36/36, sidecar 18/18. C: free ~8 GB (was full; cargo clean freed 14 GB). OAuth HTTP MCP not supported.
+- L12 (user, verbatim): "haz la fase 4" (taken as go-ahead after the Phase 3 report). Answers: voice "Whisper local (modelo base, ~150 MB)"; routines "Sí: iniciar con Windows en la bandeja". Phase 3 manual test result not reported yet. tauri-plugin-autostart 2.7 added by the parent. Build env: CMake present in VS BuildTools, libclang absent (affects whisper-rs bindgen).
