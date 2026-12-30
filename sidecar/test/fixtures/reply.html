@@ -1,0 +1,4 @@
+<!doctype html><html><head><title>Responder</title></head><body>
+<form onsubmit="document.getElementById('sent').textContent='ENVIADO';return false">
+<textarea id="body" name="body" oninput="document.getElementById('echo').textContent='eco:'+this.value"></textarea>
+<button type="submit">Enviar</button></form><div id="echo"></div><div id="sent"></div></body></html>
