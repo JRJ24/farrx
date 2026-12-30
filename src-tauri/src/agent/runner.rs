@@ -16,7 +16,7 @@ use crate::llm::{
 };
 use crate::policy::{evaluate_policy, Decision, PolicyRequest};
 use crate::storage::{now_iso, AuditInput, AuditRepo, ConversationsRepo, SettingsRepo};
-use crate::tools::{Control, PlanHandle, ToolCtx, ToolRegistry};
+use crate::tools::{Control, PlanHandle, ToolCtx, ToolRegistry, ToolResult};
 use crate::types::{AgentEvent, AuditDecision, NewEgress, Settings, TaskStatus, ToolEventStatus};
 
 const MAX_TOKENS: u32 = 4096;
@@ -638,7 +638,38 @@ impl AgentRunner {
             plan: plan.clone(),
             emitter: d.emitter.clone(),
         };
-        let result = tool.execute(&prepared, &ctx).await;
+        // S13: nothing runs unlogged. Record the start before executing.
+        if let Err(e) = d.audit.append(AuditInput {
+            task_id: Some(task_id.to_string()),
+            kind: "tool".into(),
+            tool: Some(name.to_string()),
+            action: prepared.action.clone(),
+            target: Some(prepared.target.clone()),
+            decision: Some(audit_decision),
+            outcome: Some("started".into()),
+            detail: None,
+        }) {
+            let msg = format!(
+                "No se pudo registrar la acción en el registro ({e}); por seguridad no se ejecutó."
+            );
+            tool_event(
+                &prepared.action,
+                &prepared.target,
+                ToolEventStatus::Error,
+                Some(msg.clone()),
+            );
+            return ToolRun::failure(RunKind::Invalid, msg);
+        }
+        // S12: Stop must not depend on the tool honoring its token.
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => ToolResult {
+                ok: false,
+                content: "Tarea detenida por el usuario.".into(),
+                control: None,
+            },
+            r = tool.execute(&prepared, &ctx) => r,
+        };
 
         let mut content = redact(&result.content);
         if tool.untrusted_output() {

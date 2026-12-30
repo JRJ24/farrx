@@ -94,6 +94,43 @@ async fn the_system_prompt_and_tools_are_sent_to_the_model() {
 }
 
 #[tokio::test]
+async fn a_tool_never_runs_when_its_action_cannot_be_logged() {
+    let (a, a_dyn) = arc(TestTool::new("tool_a", RiskLevel::Read));
+    let provider = FakeProvider::new(vec![tool_step("tool_a", json!({})), text_step("fin")]);
+    let h = Harness::new(provider, vec![a_dyn]);
+    h.audit.fail_tool_inserts_for_test();
+    h.runner.start(None, "x").unwrap();
+    h.wait_finished().await;
+    assert_eq!(a.runs(), 0, "unlogged actions must not execute (S13)");
+    let results = last_tool_results(&h);
+    assert_eq!(results.len(), 1);
+    assert!(results[0].1, "the model receives an error tool_result");
+}
+
+#[tokio::test]
+async fn stop_interrupts_a_tool_that_ignores_cancellation() {
+    let (a, a_dyn) = arc({
+        let mut t = TestTool::new("tool_hang", RiskLevel::Read);
+        t.hang_ignoring_cancel = true;
+        t
+    });
+    let started = a.started.clone();
+    let provider = FakeProvider::new(vec![tool_step("tool_hang", json!({})), text_step("no")]);
+    let h = Harness::new(provider.clone(), vec![a_dyn]);
+    h.runner.start(None, "x").unwrap();
+    started.notified().await;
+    let t0 = Instant::now();
+    h.runner.stop();
+    let (status, _) = h.wait_finished().await;
+    assert_eq!(status, TaskStatus::Stopped);
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "stop must not wait for the tool"
+    );
+    assert_eq!(provider.calls(), 1, "no further LLM calls after stop");
+}
+
+#[tokio::test]
 async fn stop_mid_stream_ends_the_task_as_stopped_quickly() {
     let provider = FakeProvider::new(vec![
         Step::Hang {
@@ -625,11 +662,17 @@ async fn secrets_in_tool_output_are_redacted_before_the_model_and_the_audit_log(
         !sent.contains("hunter2") && !sent.contains("ABCDEFGH"),
         "{sent}"
     );
-    let detail = h.tool_audit()[0].detail.clone().unwrap();
+    let entries = h.tool_audit();
     assert!(
-        !detail.contains("hunter2") && !detail.contains("ABCDEFGH"),
-        "{detail}"
+        entries.iter().any(|e| e.detail.is_some()),
+        "result entry is logged"
     );
+    for detail in entries.iter().filter_map(|e| e.detail.clone()) {
+        assert!(
+            !detail.contains("hunter2") && !detail.contains("ABCDEFGH"),
+            "{detail}"
+        );
+    }
 }
 
 #[tokio::test]

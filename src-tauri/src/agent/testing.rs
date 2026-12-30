@@ -187,6 +187,10 @@ pub struct TestTool {
     pub result: ToolResult,
     /// Simulates the stop button being pressed while the tool runs.
     pub cancel_self: bool,
+    /// Simulates a misbehaving tool that blocks and ignores its cancellation token.
+    pub hang_ignoring_cancel: bool,
+    /// Notified when execute() starts.
+    pub started: Arc<tokio::sync::Notify>,
     pub runs: AtomicUsize,
 }
 
@@ -200,6 +204,8 @@ impl TestTool {
             targets: vec![],
             result: ToolResult::ok("hecho"),
             cancel_self: false,
+            hang_ignoring_cancel: false,
+            started: Arc::new(tokio::sync::Notify::new()),
             runs: AtomicUsize::new(0),
         }
     }
@@ -242,6 +248,10 @@ impl Tool for TestTool {
     fn execute<'a>(&'a self, _p: &'a Prepared, ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult> {
         Box::pin(async move {
             self.runs.fetch_add(1, Ordering::SeqCst);
+            self.started.notify_one();
+            if self.hang_ignoring_cancel {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            }
             if self.cancel_self {
                 ctx.cancel.cancel();
             }

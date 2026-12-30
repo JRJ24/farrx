@@ -37,6 +37,18 @@ impl AuditRepo {
         Self { db }
     }
 
+    /// Test hook: make every tool audit insert fail, to prove nothing runs unlogged.
+    #[cfg(test)]
+    pub fn fail_tool_inserts_for_test(&self) {
+        self.db
+            .conn()
+            .execute_batch(
+                "CREATE TRIGGER audit_fail BEFORE INSERT ON audit_log WHEN NEW.kind = 'tool' \
+                 BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END;",
+            )
+            .expect("create failing trigger");
+    }
+
     pub fn append(&self, e: AuditInput) -> Result<(), StorageError> {
         self.db.conn().execute(
             "INSERT INTO audit_log (ts, task_id, kind, tool, action, target, decision, outcome, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",

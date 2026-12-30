@@ -33,6 +33,10 @@ const PAYMENT_DOMAINS: &[&str] = &[
 /// Host labels that indicate online banking.
 const BANKING_HOST: &str = r"(?i)(^|[.-])(bank|banco|banca|bancaonline|bancanet|banking|ebanking|homebanking|bbva|santander|caixabank|bankinter|sabadell|bancolombia|banorte|banamex|citibanamex|itau|bradesco|galicia|macro|hsbc|scotiabank|chase|wellsfargo|citi|ing)([.-]|$)";
 
+/// Any host containing a banking word ("mybank", "bancoestado", "bancamia") is treated as
+/// banking: blocking a harmless site is preferable to letting a bank through (S5).
+const BANKING_FRAGMENT: &str = r"(?i)(bank|banco|banca)";
+
 const PURCHASE_PATH: &str = r"(?i)/(checkout|cart/pay|payment|payments|pago|pagos|pagar|comprar|buy|purchase|billing|order/place|placeorder|carrito/pago)(/|$|\?)";
 
 // `(?-u:\b)` = ASCII word boundary, same as JavaScript's `\b`.
@@ -56,7 +60,10 @@ pub fn is_financial_url(raw_url: &str) -> bool {
     }
     static BANK: OnceLock<Regex> = OnceLock::new();
     static PATH: OnceLock<Regex> = OnceLock::new();
-    re(&BANK, BANKING_HOST).is_match(&host) || re(&PATH, PURCHASE_PATH).is_match(parsed.path())
+    static FRAGMENT: OnceLock<Regex> = OnceLock::new();
+    re(&BANK, BANKING_HOST).is_match(&host)
+        || re(&FRAGMENT, BANKING_FRAGMENT).is_match(&host)
+        || re(&PATH, PURCHASE_PATH).is_match(parsed.path())
 }
 
 pub fn is_purchase_text(text: &str) -> bool {
@@ -82,6 +89,17 @@ mod tests {
         assert!(is_financial_url("https://shop.google.com/checkout/step1"));
         assert!(!is_financial_url("https://app.asana.com/0/home"));
         assert!(!is_financial_url("no es una url"));
+    }
+
+    #[test]
+    fn flags_unlisted_bank_hosts_by_name_fragment() {
+        // Verifier repro: neutral wording on an unlisted bank host must still be blocked.
+        assert!(is_financial_url("https://mybank.example/transfer"));
+        assert!(is_financial_url("https://www.bancoestado.cl/"));
+        assert!(is_financial_url("https://bancamia.com.co/saldo"));
+        assert!(is_financial_url("https://ebankingportal.example.com/"));
+        assert!(!is_financial_url("https://mail.google.com/mail/u/0"));
+        assert!(!is_financial_url("https://app.asana.com/0/home"));
     }
 
     #[test]
