@@ -68,6 +68,9 @@ fn run<'a>(p: &'a Prepared, ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult> {
         let Ok(i) = parse::<Input>(&p.input, "fs_delete") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         if refuse_drive_root(&i.path).is_err() {
             return ToolResult::err("No se puede borrar la raíz de una unidad.");
         }

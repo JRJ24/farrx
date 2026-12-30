@@ -184,7 +184,8 @@ impl Tool for Notify {
         "Muestra una notificación de escritorio al usuario (título máx. 64, texto máx. 256 caracteres)."
     }
     fn level(&self) -> RiskLevel {
-        RiskLevel::Read
+        // Unsolicited desktop notifications follow the user's "modify" setting.
+        RiskLevel::Modify
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::System
@@ -266,7 +267,8 @@ mod tests {
         assert_eq!(w.level(), RiskLevel::Modify);
         assert!(!w.untrusted_output());
         let nt = by("notify");
-        assert_eq!(nt.level(), RiskLevel::Read);
+        // Unsolicited notifications follow the user's "modify" setting.
+        assert_eq!(nt.level(), RiskLevel::Modify);
         for t in [&r, &w, &nt] {
             assert_eq!(t.category(), ToolCategory::System);
             assert!(t.prepare(&json!({"zzz": 1})).is_err(), "{}", t.name());

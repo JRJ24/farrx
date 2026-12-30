@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::win::{self, WindowInfo};
-use super::{bounded, parse};
+use super::{bounded, parse, recheck_path};
 use crate::policy::realpath::resolve_existing;
 use crate::policy::{Target, ToolCategory};
 use crate::tools::{Prepared, Tool, ToolCtx, ToolResult};
@@ -84,20 +84,105 @@ pub enum Launch {
     Start(String),
 }
 
-fn search_dirs() -> Vec<PathBuf> {
+/// Trusted folders an allowlisted bare name may resolve from: `%SystemRoot%\System32` and
+/// `%SystemRoot%`. NEVER `PATH` nor the current directory (a fake `name.exe` earlier in either
+/// would otherwise be chosen over the real program).
+fn trusted_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(root) = std::env::var_os("SystemRoot") {
         let root = PathBuf::from(root);
         dirs.push(root.join("System32"));
         dirs.push(root);
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
-    }
     dirs
 }
 
-/// Turns an allowlist entry into something launchable.
+/// Default value of an `App Paths` key from `reg query <key> /ve` output. The value name is
+/// localized ("(Default)" / "(Predeterminado)"), so the first `REG_SZ`/`REG_EXPAND_SZ` line is used.
+fn parse_reg_default(output: &str) -> Option<String> {
+    for line in output.lines() {
+        for ty in ["REG_EXPAND_SZ", "REG_SZ"] {
+            if let Some(pos) = line.find(ty) {
+                let raw = line[pos + ty.len()..].trim().trim_matches('"').trim();
+                if raw.is_empty() {
+                    return None;
+                }
+                return Some(if ty == "REG_EXPAND_SZ" {
+                    expand_env(raw)
+                } else {
+                    raw.to_string()
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Expands `%VAR%` references from the process environment (unknown ones are kept as is).
+fn expand_env(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(a) = rest.find('%') {
+        out.push_str(&rest[..a]);
+        let after = &rest[a + 1..];
+        match after.find('%').map(|b| (b, std::env::var(&after[..b]))) {
+            Some((b, Ok(v))) => {
+                out.push_str(&v);
+                rest = &after[b + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Executable registered under `HKLM` (then `HKCU`) `...\App Paths\<file>`, via `reg query`
+/// (no shell: the key is one argv element built from a validated name).
+fn app_paths_lookup(file: &str) -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if !safe_start_name(file) {
+        return None;
+    }
+    let reg = PathBuf::from(std::env::var_os("SystemRoot")?)
+        .join("System32")
+        .join("reg.exe");
+    for hive in ["HKLM", "HKCU"] {
+        let key = format!(r"{hive}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{file}");
+        let Ok(out) = Command::new(&reg)
+            .args(["query", &key, "/ve"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let Some(value) = parse_reg_default(&String::from_utf8_lossy(&out.stdout)) else {
+            continue;
+        };
+        if looks_like_path(&value) {
+            if let Ok(real) = resolve_existing(&value) {
+                if Path::new(&real).is_file() {
+                    return Some(PathBuf::from(real));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Turns an allowlist entry into something launchable. A bare name is looked up ONLY in the
+/// trusted system folders and the registry `App Paths`; PATH and the current directory are never
+/// searched. Anything unresolved is handed to `cmd /c start`, where Windows itself resolves it
+/// (including `App Paths`) — only after a strict character check.
 pub fn resolve_launch(entry: &str) -> Result<Launch, String> {
     let entry = entry.trim();
     if looks_like_path(entry) {
@@ -112,11 +197,14 @@ pub fn resolve_launch(entry: &str) -> Result<Launch, String> {
     } else {
         format!("{entry}.exe")
     };
-    for dir in search_dirs() {
+    for dir in trusted_dirs() {
         let cand = dir.join(&file);
         if cand.is_file() {
             return Ok(Launch::Exe(cand));
         }
+    }
+    if let Some(exe) = app_paths_lookup(&file) {
+        return Ok(Launch::Exe(exe));
     }
     if safe_start_name(entry) {
         Ok(Launch::Start(entry.to_string()))
@@ -270,6 +358,11 @@ impl Tool for AppsOpen {
             let Ok(p) = serde_json::from_value::<OpenInput>(prepared.input.clone()) else {
                 return ToolResult::err("Parámetros no válidos.");
             };
+            if let Some(f) = p.file.as_deref() {
+                if let Err(e) = recheck_path(f) {
+                    return ToolResult::err(e);
+                }
+            }
             let r = tokio::task::spawn_blocking(move || open_app(&p.name, p.file.as_deref())).await;
             match r {
                 Ok(Ok(())) => ToolResult::ok(format!("Aplicación «{}» abierta.", prepared.target)),
@@ -492,6 +585,87 @@ mod tests {
         ] {
             assert!(resolve_launch(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_fake_exe_earlier_in_path_is_never_chosen() {
+        let dir = std::env::temp_dir().join(format!("farrx-path-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(
+            std::env::var("SystemRoot").unwrap() + r"\System32\notepad.exe",
+            dir.join("farrxfake.exe"),
+        )
+        .unwrap();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![dir.clone()];
+        paths.extend(std::env::split_paths(&old));
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        let by_name = resolve_launch("farrxfake");
+        let by_exe = resolve_launch("farrxfake.exe");
+        std::env::set_var("PATH", old);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Windows itself resolves what is left through App Paths (`start`); we never search PATH.
+        assert_eq!(by_name, Ok(Launch::Start("farrxfake".into())));
+        assert_eq!(by_exe, Ok(Launch::Start("farrxfake.exe".into())));
+    }
+
+    #[test]
+    fn system_apps_still_resolve_from_trusted_folders() {
+        let root = std::env::var("SystemRoot").unwrap().to_lowercase();
+        for n in ["notepad", "notepad.exe", "calc"] {
+            match resolve_launch(n) {
+                Ok(Launch::Exe(p)) => {
+                    assert!(p.to_string_lossy().to_lowercase().starts_with(&root))
+                }
+                other => panic!("{n}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn app_paths_default_value_is_parsed_from_reg_query_output() {
+        let out = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe\r\n    (Predeterminado)    REG_SZ    C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\r\n\r\n";
+        assert_eq!(
+            parse_reg_default(out).as_deref(),
+            Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+        );
+        let quoted = "    (Default)    REG_SZ    \"C:\\X\\y.exe\"\r\n";
+        assert_eq!(parse_reg_default(quoted).as_deref(), Some(r"C:\X\y.exe"));
+        assert_eq!(parse_reg_default("ERROR: no se encuentra"), None);
+        assert_eq!(parse_reg_default(""), None);
+    }
+
+    #[tokio::test]
+    async fn open_refuses_a_file_swapped_for_a_junction_after_confirmation() {
+        let base = std::env::temp_dir().join(format!("farrx-apps-{}", uuid::Uuid::new_v4()));
+        let out = std::env::temp_dir().join(format!("farrx-apps-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("d")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(base.join("d").join("a.txt"), "x").unwrap();
+        std::fs::write(out.join("a.txt"), "OUT").unwrap();
+        // Unresolvable app: if the guard is missing nothing is launched.
+        let p = AppsOpen
+            .prepare(&json!({"name": "farrx-no-existe.exe", "file": base.join("d").join("a.txt").to_string_lossy()}))
+            .unwrap();
+        std::fs::remove_dir_all(base.join("d")).unwrap();
+        let ok = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(base.join("d"))
+            .arg(&out)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if ok {
+            let r = AppsOpen
+                .execute(&p, &super::super::test_support::ctx())
+                .await;
+            assert!(!r.ok && r.content.contains("cambió"), "{}", r.content);
+        } else {
+            println!("NOTA: mklink /J no disponible; se omite");
+        }
+        let _ = std::fs::remove_dir(base.join("d"));
+        std::fs::remove_dir_all(&base).unwrap();
+        std::fs::remove_dir_all(&out).unwrap();
     }
 
     #[test]

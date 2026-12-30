@@ -113,6 +113,13 @@ Reglas de `shell_run`: siempre pide confirmación; el directorio de trabajo debe
 - **Registro**: *Actividad → Acciones* muestra cada decisión (permitida, confirmada, rechazada, denegada). La tabla es de solo agregado: la base de datos rechaza modificarla o borrarla.
 - **Escritorio**: el WebView no tiene Node ni acceso al sistema; solo puede invocar los comandos listados en `src-tauri/capabilities`, y el *isolation pattern* rechaza cualquier otro. CSP estricta.
 
+## Limitaciones conocidas
+
+- **La lista de comandos bloqueados es una defensa adicional, no una garantía.** `shell_run` pide confirmación siempre; el bloqueo (formatear, `diskpart`, borrar la raíz de una unidad, `Invoke-Expression`, comandos codificados en Base64, apagado…) normaliza el texto y sobrebloquea a propósito, pero no puede ver construcciones armadas en tiempo de ejecución (`$a+$b`, operador `-f`). Lo que protege es la confirmación que ves.
+- **Un lote de movimientos detenido puede quedar a medias.** Si pulsás *Detener* durante `fs_move_batch`, lo ya movido no se deshace: el chat informa exactamente qué elementos se movieron y cuáles no, y se retiran las carpetas vacías que el propio lote creó.
+- **Borrar una carpeta autorizada en sí misma** se rechaza *después* de la confirmación (el aviso llega tarde). Es un detalle de usabilidad conocido; la carpeta nunca se borra.
+- Las apps se abren solo desde carpetas del sistema, el registro (*App Paths*) o rutas completas de la lista permitida; nunca se busca en `PATH` ni en la carpeta actual.
+
 ## Configuración
 
 | Opción | Por defecto | Dónde |

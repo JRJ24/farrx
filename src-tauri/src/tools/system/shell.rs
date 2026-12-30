@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::win::ProcessTree;
-use super::{bounded, parse};
+use super::{bounded, parse, recheck_path};
 use crate::policy::purchase::is_purchase_text;
 use crate::policy::realpath::resolve_existing;
 use crate::policy::{Target, ToolCategory};
@@ -30,8 +30,13 @@ pub const MAX_OUTPUT_BYTES: usize = 20 * 1024;
 
 /// Clearly catastrophic commands refused before the confirmation dialog, so even
 /// an approving user (or an injected instruction) cannot run them. Case-insensitive
-/// regexes matched anywhere in the command text; the list intentionally over-blocks
-/// (e.g. the word `shutdown`) rather than let one slip through.
+/// regexes matched anywhere in the command text, both as typed and after
+/// [`squash`] (backticks, carets, quotes and `'a'+'b'` concatenations removed, whitespace
+/// collapsed), so nested interpreters (`powershell -c`, `cmd /c`) and dynamic invocation
+/// (`&('For'+'mat-Volume')`) are covered by the same list. Encoded commands are handled by
+/// [`blocked_reason`]. This is DEFENSE IN DEPTH (shell_run always asks for confirmation) and
+/// intentionally over-blocks (e.g. the word `shutdown`, or `echo format c:`) rather than let one
+/// slip through; it cannot see through arbitrary runtime string building (`$a+$b`, `-f`).
 /// Each entry: (pattern, Spanish description shown in the refusal).
 pub const BLOCKED_COMMANDS: &[(&str, &str)] = &[
     (
@@ -39,7 +44,7 @@ pub const BLOCKED_COMMANDS: &[(&str, &str)] = &[
         "formatear unidades",
     ),
     (
-        r"(?i)\b(format-volume|clear-disk|initialize-disk)\b",
+        r"(?i)\b(format-volume|clear-disk|initialize-disk|remove-partition)\b",
         "formatear o borrar discos",
     ),
     (r"(?i)\bdiskpart\b", "diskpart"),
@@ -61,8 +66,16 @@ pub const BLOCKED_COMMANDS: &[(&str, &str)] = &[
         "borrar claves de registro de HKLM",
     ),
     (
-        r#"(?i)\b(remove-item|ri|rm|rd|rmdir|del|erase)\b[^;|&\n]*?(^|[\s"'])([a-z]:|\$env:systemdrive|%systemdrive%)[\\/]?\*?["']?(\s|;|\||&|$)"#,
+        r#"(?i)\b(remove-item|ri|rm|rd|rmdir|del|erase)\b[^;|&\n]*?(^|[\s"'])([a-z]:|\$env:systemdrive|%systemdrive%)[\\/]?(\*(\.\*)?)?["']?(\s|;|\||&|$)"#,
         "borrar la raíz de una unidad",
+    ),
+    (
+        r#"(?i)\b(get-childitem|gci|ls|dir)\s+([a-z]:|\$env:systemdrive)[\\/]?\s[^\n]*\|\s*(remove-item|ri|rm|rd|rmdir|del|erase)\b"#,
+        "borrar el contenido de la raíz de una unidad",
+    ),
+    (
+        r"(?i)\b(invoke-expression|iex)\b",
+        "ejecutar código dinámico (Invoke-Expression / iex)",
     ),
     (r"(?i)\bshutdown(\.exe)?\b", "apagar o reiniciar el equipo"),
     (
@@ -93,17 +106,108 @@ fn blocked_regexes() -> &'static Vec<(Regex, &'static str)> {
     })
 }
 
-/// Spanish refusal reason if the command is catastrophic or payment-related.
-pub fn blocked_reason(command: &str) -> Option<String> {
-    if is_purchase_text(command) {
+fn refusal(what: &str) -> String {
+    format!("Comando bloqueado por seguridad: intenta {what}. Farrx nunca ejecuta esto.")
+}
+
+/// Removes the usual obfuscation before matching: backticks and carets (escape characters),
+/// `'a'+'b'` string concatenations, quotes, and repeated whitespace. Case is kept (Base64 is
+/// case-sensitive); every blocklist regex is case-insensitive.
+fn squash(command: &str) -> String {
+    static CONCAT: OnceLock<Regex> = OnceLock::new();
+    let concat = CONCAT.get_or_init(|| Regex::new(r#"['"]\s*\+\s*['"]"#).expect("concat regex"));
+    let plain: String = command
+        .chars()
+        .filter(|c| !matches!(c, '`' | '^'))
+        .collect();
+    let joined = concat.replace_all(&plain, "");
+    let unquoted: String = joined
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"'))
+        .collect();
+    unquoted.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `-EncodedCommand` and every prefix PowerShell accepts (`-e`, `-ec`, `-enc`…) plus its Base64 payload.
+fn encoded_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        let full = "encodedcommand";
+        let mut flags: Vec<&str> = (1..=full.len()).map(|n| &full[..n]).collect();
+        flags.push("ec"); // documented alias that is not a prefix
+        Regex::new(&format!(
+            r"(?i)(?:^|[\s;&|(])-(?:{})\s+([A-Za-z0-9+/]{{8,}}={{0,2}})(?:\s|$)",
+            flags.join("|")
+        ))
+        .expect("encoded regex")
+    })
+}
+
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.trim_end_matches('=').bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// What `powershell -EncodedCommand <payload>` would run (Base64 of UTF-16LE text).
+fn decode_ps(payload: &str) -> Option<String> {
+    let bytes = b64_decode(payload)?;
+    if bytes.is_empty() || bytes.len() % 2 != 0 {
+        return None;
+    }
+    let units: Vec<u16> = bytes
+        .chunks(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+fn blocked_inner(command: &str, depth: u8) -> Option<String> {
+    let squashed = squash(command);
+    if is_purchase_text(command) || is_purchase_text(&squashed) {
         return Some("Las compras, los pagos y las operaciones bancarias están bloqueados.".into());
     }
-    blocked_regexes()
+    if let Some((_, what)) = blocked_regexes()
         .iter()
-        .find(|(re, _)| re.is_match(command))
-        .map(|(_, what)| {
-            format!("Comando bloqueado por seguridad: intenta {what}. Farrx nunca ejecuta esto.")
-        })
+        .find(|(re, _)| re.is_match(command) || re.is_match(&squashed))
+    {
+        return Some(refusal(what));
+    }
+    // Encoded commands are always refused (they cannot be reviewed by the user); the decoded
+    // text, when readable, is checked first so the refusal names the real reason.
+    if let Some(caps) = encoded_regex().captures(&squashed) {
+        if depth < 3 {
+            if let Some(reason) = decode_ps(&caps[1]).and_then(|t| blocked_inner(&t, depth + 1)) {
+                return Some(reason);
+            }
+        }
+        return Some(refusal(
+            "ejecutar un comando codificado en Base64 (-EncodedCommand), que no se puede revisar",
+        ));
+    }
+    None
+}
+
+/// Spanish refusal reason if the command is catastrophic, encoded or payment-related.
+pub fn blocked_reason(command: &str) -> Option<String> {
+    blocked_inner(command, 0)
 }
 
 struct ShellRun;
@@ -183,6 +287,9 @@ impl Tool for ShellRun {
             let Ok(p) = serde_json::from_value::<ShellInput>(prepared.input.clone()) else {
                 return ToolResult::err("Parámetros no válidos.");
             };
+            if let Err(e) = recheck_path(&p.cwd) {
+                return ToolResult::err(e);
+            }
             run_powershell(
                 &p.command,
                 &p.cwd,
@@ -378,6 +485,142 @@ mod tests {
         ] {
             assert_eq!(blocked_reason(c), None, "{c}");
         }
+    }
+
+    /// UTF-16LE + Base64, as `powershell -EncodedCommand` expects.
+    fn enc(script: &str) -> String {
+        const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bytes: Vec<u8> = script
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        let mut out = String::new();
+        for ch in bytes.chunks(3) {
+            let n = (ch[0] as u32) << 16
+                | (*ch.get(1).unwrap_or(&0) as u32) << 8
+                | *ch.get(2).unwrap_or(&0) as u32;
+            for i in 0..4 {
+                if i <= ch.len() {
+                    out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn evasions_of_the_blocklist_are_refused() {
+        let fv = enc("Format-Volume -DriveLetter D");
+        let harmless = enc("Get-Date");
+        let cases = vec![
+            // string concatenation / dynamic invocation
+            "&('For'+'mat-Volume') -DriveLetter D".to_string(),
+            "& (\"Format\" + \"-Volume\") D".to_string(),
+            ".('Clear'+'-Disk') 0".to_string(),
+            "Invoke-Command -ScriptBlock { Format-Volume D }".to_string(),
+            // backticks, carets, mixed case
+            "F`or`mat-Vo`lume -DriveLetter D".to_string(),
+            "fOrMaT-vOlUmE D".to_string(),
+            "dis^kpart /s x.txt".to_string(),
+            "SHUT`DOWN /r".to_string(),
+            // other destructive cmdlets
+            "Remove-Partition -DriveLetter D".to_string(),
+            "Initialize-Disk 1".to_string(),
+            "Clear-Disk 0 -RemoveData".to_string(),
+            "Stop-Computer".to_string(),
+            "Restart-Computer".to_string(),
+            "iex 'whoami'".to_string(),
+            "Invoke-Expression $x".to_string(),
+            "IEX(\"Get-Date\")".to_string(),
+            // aliases of recursive delete on a drive root
+            "rm -r -fo C:\\".to_string(),
+            "ri C:\\ -Recurse".to_string(),
+            "del /s /q C:\\*.*".to_string(),
+            "erase /s C:\\".to_string(),
+            "rmdir /s /q \"D:\\\"".to_string(),
+            "Remove-Item -Path 'C:\\' -Recurse".to_string(),
+            "rd /s /q c:/".to_string(),
+            "Get-ChildItem C:\\ | Remove-Item -Recurse -Force".to_string(),
+            // nested interpreters
+            "powershell -Command \"Format-Volume D\"".to_string(),
+            "pwsh -c 'diskpart'".to_string(),
+            "cmd /c \"powershell -c Stop-Computer\"".to_string(),
+            "cmd /c format D: /q".to_string(),
+            // encoded commands: always refused, decoded content gives the reason
+            format!("powershell -EncodedCommand {fv}"),
+            format!("powershell -enc {fv}"),
+            format!("powershell -e {fv}"),
+            format!("cmd /c \"powershell -enc {fv}\""),
+            format!("POWERSHELL -NoP -W Hidden -EnCoDeD {fv}"),
+            format!("pwsh -ec {harmless}"),
+        ];
+        for c in &cases {
+            assert!(blocked_reason(c).is_some(), "debería bloquearse: {c}");
+            let r = ShellRun.prepare(&json!({"command": c, "cwd": "C:\\Windows"}));
+            assert!(r.is_err(), "prepare debería rechazar: {c}");
+        }
+        let r = blocked_reason(&format!("cmd /c \"powershell -enc {fv}\"")).unwrap();
+        assert!(r.contains("formatear"), "se decodifica el contenido: {r}");
+        assert!(blocked_reason(&format!("powershell -enc {harmless}"))
+            .unwrap()
+            .contains("codific"));
+    }
+
+    #[test]
+    fn harmless_commands_stay_allowed_after_normalization() {
+        for c in [
+            "Get-ChildItem",
+            "dir",
+            "rm .\\temp.txt",
+            "rm -r .\\sub\\build",
+            "Remove-Item -Recurse -Force C:\\Users\\x\\tmp",
+            "del C:\\Users\\x\\a.txt",
+            "rmdir /s /q .\\carpeta",
+            "Write-Output \"format\"",
+            "Write-Output 'hola ' + 'mundo'",
+            "Get-Date -Format yyyy",
+            "Get-Content a.txt -Encoding UTF8",
+            "Get-Process -ErrorAction SilentlyContinue",
+            "echo \"a`tb\"",
+            "Get-ChildItem C:\\Users | Sort-Object Name",
+            "powershell -Command \"Get-Date\"",
+            "cmd /c dir",
+            "& .\\script.ps1",
+            "git commit -m \"fix: update\"",
+        ] {
+            assert_eq!(blocked_reason(c), None, "no debería bloquearse: {c}");
+        }
+    }
+
+    #[tokio::test]
+    async fn execute_refuses_a_cwd_swapped_for_a_junction_after_confirmation() {
+        let base = scratch();
+        let out = scratch();
+        let work = base.join("w");
+        std::fs::create_dir_all(&work).unwrap();
+        let t = ShellRun;
+        let p = t
+            .prepare(&json!({"command": "echo x > marker.txt", "cwd": work.to_string_lossy()}))
+            .unwrap();
+        std::fs::remove_dir_all(&work).unwrap();
+        let ok = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&work)
+            .arg(&out)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !ok {
+            println!("NOTA: mklink /J no disponible; se omite");
+            return;
+        }
+        let r = t
+            .execute(&p, &ctx_with(default_settings(), CancellationToken::new()))
+            .await;
+        assert!(!r.ok && r.content.contains("cambió"), "{}", r.content);
+        assert!(!out.join("marker.txt").exists());
     }
 
     #[test]

@@ -1046,3 +1046,205 @@ fn prepare_resolves_paths_and_describes_the_exact_action() {
     );
     assert!(p.action.to_lowercase().contains("mover"));
 }
+
+// ------------------------------------------- stop / partial state of a batch (S12)
+
+#[test]
+fn stopped_batch_reports_the_partial_state_and_removes_only_its_own_empty_folders() {
+    let sc = Scratch::new();
+    for f in ["a.txt", "b.txt", "c.txt", "e.txt", "f.txt"] {
+        sc.file(f, f);
+    }
+    std::fs::create_dir_all(sc.p("Pre")).unwrap();
+    let prepared = tool("fs_move_batch")
+        .prepare(&batch_input(
+            &sc,
+            &[
+                ("a.txt", "X/a.txt"),
+                ("b.txt", "Y/b.txt"),
+                ("c.txt", "Z/c.txt"),
+                ("e.txt", "Pre/e.txt"),
+                ("f.txt", "W/f.txt"),
+            ],
+        ))
+        .unwrap();
+    // c and e vanish after the confirmation: their moves fail after the folders were created.
+    std::fs::remove_file(sc.p("c.txt")).unwrap();
+    std::fs::remove_file(sc.p("e.txt")).unwrap();
+    // The user presses stop before the 5th item.
+    let r = super::mv::run_batch_sync(&prepared, &mut |i| i >= 4);
+    assert!(!r.ok, "{}", r.content);
+    let c = &r.content;
+    assert!(c.contains("cancel"), "{c}");
+    // Exactly which items moved...
+    assert!(exists(&sc.p("X/a.txt")) && exists(&sc.p("Y/b.txt")));
+    assert!(
+        c.contains("movido") && c.contains("a.txt") && c.contains("b.txt"),
+        "{c}"
+    );
+    // ...and which did not (failed and never processed).
+    assert!(c.contains("omitido") && c.contains("c.txt"), "{c}");
+    assert!(
+        c.contains("sin procesar") && c.contains(&sc.p("f.txt")),
+        "the unprocessed item must be named: {c}"
+    );
+    assert_eq!(
+        read(&sc.p("f.txt")),
+        "f.txt",
+        "remaining items are untouched"
+    );
+    // Folders this batch created: empty ones are removed, non-empty kept.
+    assert!(!exists(&sc.p("Z")), "empty created folder must be removed");
+    assert!(!exists(&sc.p("W")), "folder never used must not exist");
+    assert!(
+        exists(&sc.p("X")) && exists(&sc.p("Y")),
+        "non-empty folders stay"
+    );
+    // A folder that already existed (empty) is never removed.
+    assert!(
+        exists(&sc.p("Pre")),
+        "pre-existing folders are never removed"
+    );
+    assert!(c.contains("Z"), "the removed folder is reported: {c}");
+}
+
+// ------------------------------------------------- TOCTOU after confirmation (S7)
+
+/// Replaces the empty folder `rel` by a junction to `outside`; `false` (with a note) without mklink.
+fn swap_for_junction(sc: &Scratch, rel: &str, outside: &Scratch) -> bool {
+    std::fs::remove_dir_all(sc.p(rel)).unwrap();
+    junction(&sc.p(rel), &outside.root()).is_some()
+}
+
+fn changed_path_refused(r: &ToolResult) {
+    assert!(!r.ok, "{}", r.content);
+    assert!(r.content.contains("cambió"), "{}", r.content);
+}
+
+#[tokio::test]
+async fn write_new_refuses_a_destination_parent_swapped_for_a_junction() {
+    let sc = Scratch::new();
+    let out = Scratch::new();
+    std::fs::create_dir_all(sc.p("d")).unwrap();
+    let t = tool("fs_write_new");
+    let p = t
+        .prepare(&json!({"path": sc.p("d\\f.txt"), "content": "x"}))
+        .unwrap();
+    if !swap_for_junction(&sc, "d", &out) {
+        return;
+    }
+    let r = t
+        .execute(&p, &ctx_with(&sc, CancellationToken::new()))
+        .await;
+    changed_path_refused(&r);
+    assert!(
+        !exists(&out.p("f.txt")),
+        "the outside folder must stay untouched"
+    );
+}
+
+#[tokio::test]
+async fn create_folder_and_overwrite_refuse_changed_paths() {
+    let sc = Scratch::new();
+    let out = Scratch::new();
+    std::fs::create_dir_all(sc.p("d")).unwrap();
+    out.file("f.txt", "orig");
+    let t = tool("fs_create_folder");
+    let p = t.prepare(&json!({"path": sc.p("d\\n")})).unwrap();
+    let t2 = tool("fs_overwrite");
+    sc.file("d/f.txt", "x");
+    let p2 = t2
+        .prepare(&json!({"path": sc.p("d\\f.txt"), "content": "pwn"}))
+        .unwrap();
+    std::fs::remove_file(sc.p("d/f.txt")).unwrap();
+    if !swap_for_junction(&sc, "d", &out) {
+        return;
+    }
+    let cx = ctx_with(&sc, CancellationToken::new());
+    changed_path_refused(&t.execute(&p, &cx).await);
+    changed_path_refused(&t2.execute(&p2, &cx).await);
+    assert!(!exists(&out.p("n")));
+    assert_eq!(read(&out.p("f.txt")), "orig");
+}
+
+#[tokio::test]
+async fn move_and_rename_refuse_a_swapped_destination_or_source() {
+    let sc = Scratch::new();
+    let out = Scratch::new();
+    sc.file("a.txt", "A");
+    sc.file("s/r.txt", "R");
+    std::fs::create_dir_all(sc.p("d")).unwrap();
+    let t = tool("fs_move");
+    let p = t
+        .prepare(&json!({"from": sc.p("a.txt"), "to": sc.p("d\\a.txt")}))
+        .unwrap();
+    let rn = tool("fs_rename");
+    let p2 = rn
+        .prepare(&json!({"path": sc.p("s\\r.txt"), "new_name": "q.txt"}))
+        .unwrap();
+    std::fs::remove_file(sc.p("s/r.txt")).unwrap();
+    std::fs::remove_dir_all(sc.p("s")).unwrap();
+    out.file("r.txt", "OUT");
+    if junction(&sc.p("s"), &out.root()).is_none() || !swap_for_junction(&sc, "d", &out) {
+        return;
+    }
+    let cx = ctx_with(&sc, CancellationToken::new());
+    changed_path_refused(&t.execute(&p, &cx).await);
+    changed_path_refused(&rn.execute(&p2, &cx).await);
+    assert_eq!(read(&sc.p("a.txt")), "A");
+    assert!(!exists(&out.p("a.txt")));
+    assert_eq!(read(&out.p("r.txt")), "OUT");
+    assert!(!exists(&out.p("q.txt")));
+}
+
+#[tokio::test]
+async fn batch_refuses_everything_when_a_destination_parent_was_swapped() {
+    let sc = Scratch::new();
+    let out = Scratch::new();
+    sc.file("a.txt", "A");
+    sc.file("b.txt", "B");
+    std::fs::create_dir_all(sc.p("d")).unwrap();
+    let t = tool("fs_move_batch");
+    let p = t
+        .prepare(&batch_input(
+            &sc,
+            &[("a.txt", "d/a.txt"), ("b.txt", "d/nueva/b.txt")],
+        ))
+        .unwrap();
+    if !swap_for_junction(&sc, "d", &out) {
+        return;
+    }
+    let r = t
+        .execute(&p, &ctx_with(&sc, CancellationToken::new()))
+        .await;
+    changed_path_refused(&r);
+    assert!(exists(&sc.p("a.txt")) && exists(&sc.p("b.txt")));
+    assert!(std::fs::read_dir(out.root()).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn delete_and_read_refuse_a_source_whose_parent_was_swapped() {
+    let sc = Scratch::new();
+    let out = Scratch::new();
+    sc.file("d/f.txt", "DENTRO");
+    let del = tool("fs_delete");
+    let rd = tool("fs_read");
+    let pd = del.prepare(&json!({"path": sc.p("d\\f.txt")})).unwrap();
+    let pr = rd.prepare(&json!({"path": sc.p("d\\f.txt")})).unwrap();
+    let ps = tool("fs_list")
+        .prepare(&json!({"path": sc.p("d")}))
+        .unwrap();
+    std::fs::remove_dir_all(sc.p("d")).unwrap();
+    out.file("f.txt", "SECRETO");
+    if junction(&sc.p("d"), &out.root()).is_none() {
+        return;
+    }
+    let cx = ctx_with(&sc, CancellationToken::new());
+    changed_path_refused(&del.execute(&pd, &cx).await);
+    let r = rd.execute(&pr, &cx).await;
+    changed_path_refused(&r);
+    assert!(!r.content.contains("SECRETO"));
+    let l = tool("fs_list").execute(&ps, &cx).await;
+    changed_path_refused(&l);
+    assert_eq!(read(&out.p("f.txt")), "SECRETO");
+}

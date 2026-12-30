@@ -105,6 +105,9 @@ fn list_run<'a>(p: &'a Prepared, _ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult>
         let Ok(i) = parse::<ListInput>(&p.input, "fs_list") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         let Ok(filter) = NameFilter::new(i.pattern.as_deref()) else {
             return ToolResult::err("Patrón no válido.");
         };
@@ -197,6 +200,9 @@ fn search_run<'a>(p: &'a Prepared, ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult
         let Ok(i) = parse::<SearchInput>(&p.input, "fs_search") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         let Ok(filter) = NameFilter::new(Some(&i.query)) else {
             return ToolResult::err("Patrón no válido.");
         };
@@ -297,6 +303,9 @@ fn stat_run<'a>(p: &'a Prepared, _ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult>
         let Ok(i) = parse::<PathInput>(&p.input, "fs_stat") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         let Ok(meta) = std::fs::symlink_metadata(&i.path) else {
             return done(format!("No existe: {}", i.path));
         };
@@ -362,6 +371,9 @@ fn read_run<'a>(p: &'a Prepared, _ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult>
         let Ok(i) = parse::<ReadInput>(&p.input, "fs_read") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         let mut buf = Vec::new();
         let read = std::fs::File::open(Path::new(&i.path))
             .and_then(|f| f.take(MAX_READ as u64 + 1).read_to_end(&mut buf));

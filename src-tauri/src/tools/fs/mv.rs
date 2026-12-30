@@ -182,6 +182,9 @@ fn move_run<'a>(p: &'a Prepared, _ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult>
         let Ok(i) = parse::<MoveInput>(&p.input, "fs_move") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.from).and_then(|_| recheck(&i.to)) {
+            return ToolResult::err(e);
+        }
         match move_item(&i.from, &i.to) {
             Ok(()) if present(&i.to) => ToolResult::ok(format!("Movido: {} → {}", i.from, i.to)),
             Ok(()) => ToolResult::err("La operación terminó pero el destino no aparece."),
@@ -291,52 +294,120 @@ fn batch_prepare(input: &Value) -> Result<Prepared, String> {
 }
 
 fn batch_run<'a>(p: &'a Prepared, ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult> {
-    Box::pin(async move {
-        let Ok(b) = parse::<BatchPrepared>(&p.input, "fs_move_batch") else {
-            return ToolResult::err("Parámetros no válidos.");
+    Box::pin(async move { run_batch_sync(p, &mut |_| ctx.cancel.is_cancelled()) })
+}
+
+/// Creates `dir` and any missing ancestors one by one, recording each folder this call created
+/// (outermost first) so a stopped batch can remove the ones that stayed empty.
+fn create_dirs_tracked(dir: &Path, created: &mut Vec<String>) -> Result<(), String> {
+    let mut missing: Vec<&Path> = Vec::new();
+    let mut cur = Some(dir);
+    while let Some(d) = cur {
+        if d.exists() {
+            break;
+        }
+        missing.push(d);
+        cur = d.parent();
+    }
+    for d in missing.into_iter().rev() {
+        match std::fs::create_dir(d) {
+            Ok(()) => created.push(d.to_string_lossy().to_string()),
+            // Created concurrently by someone else: not ours, leave it.
+            Err(_) if d.is_dir() => {}
+            Err(e) => return Err(format!("no se pudo crear la carpeta de destino: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Removes, innermost first, the folders this batch created that are still empty. Never
+/// recursive: `remove_dir` fails on a non-empty folder, which then stays. Returns the removed ones.
+fn remove_empty_created(created: &[String]) -> Vec<String> {
+    created
+        .iter()
+        .rev()
+        .filter(|d| std::fs::remove_dir(d).is_ok())
+        .cloned()
+        .collect()
+}
+
+/// Executes a prepared batch. `stop(i)` is asked before item `i`; `true` stops the batch.
+/// The result always says exactly which items moved and which did not.
+pub(super) fn run_batch_sync(p: &Prepared, stop: &mut dyn FnMut(usize) -> bool) -> ToolResult {
+    let Ok(b) = parse::<BatchPrepared>(&p.input, "fs_move_batch") else {
+        return ToolResult::err("Parámetros no válidos.");
+    };
+    // Nothing is moved if any prepared path changed since the confirmation.
+    if let Err(e) = b
+        .moves
+        .iter()
+        .try_for_each(|m| recheck(&m.from).and_then(|_| recheck(&m.to)))
+    {
+        return ToolResult::err(e);
+    }
+    let total = b.moves.len();
+    let (mut moved, mut skipped): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let mut created: Vec<String> = Vec::new();
+    let mut stopped_at: Option<usize> = None;
+    for (i, m) in b.moves.iter().enumerate() {
+        if stop(i) {
+            stopped_at = Some(i);
+            break;
+        }
+        if let Err(e) = recheck(&m.to) {
+            skipped.push(format!("omitido: {} → {e}", m.from));
+            continue;
+        }
+        let res = match Path::new(&m.to).parent() {
+            Some(parent) => {
+                create_dirs_tracked(parent, &mut created).and_then(|_| move_item(&m.from, &m.to))
+            }
+            None => Err("destino no válido".to_string()),
         };
-        let total = b.moves.len();
-        let (mut moved, mut skipped): (Vec<String>, Vec<String>) = (vec![], vec![]);
-        let mut cancelled = false;
-        for m in &b.moves {
-            if ctx.cancel.is_cancelled() {
-                cancelled = true;
-                break;
-            }
-            let res = match Path::new(&m.to).parent() {
-                Some(parent) => std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("no se pudo crear la carpeta de destino: {e}"))
-                    .and_then(|_| move_item(&m.from, &m.to)),
-                None => Err("destino no válido".to_string()),
-            };
-            match res {
-                Ok(()) => moved.push(format!("movido: {} → {}", m.from, m.to)),
-                Err(e) => skipped.push(format!("omitido: {} → {e}", m.from)),
-            }
+        match res {
+            Ok(()) => moved.push(format!("movido: {} → {}", m.from, m.to)),
+            Err(e) => skipped.push(format!("omitido: {} → {e}", m.from)),
         }
-        let mut out = format!(
-            "Movidos: {} de {total}. Omitidos: {}.",
-            moved.len(),
-            skipped.len()
+    }
+    let cancelled = stopped_at.is_some();
+    let pending: Vec<String> = stopped_at
+        .map(|i| {
+            b.moves[i..]
+                .iter()
+                .map(|m| format!("sin procesar: {} → {}", m.from, m.to))
+                .collect()
+        })
+        .unwrap_or_default();
+    // Folders this batch created and left empty (stopped or failed items) are removed.
+    let removed = remove_empty_created(&created);
+    let mut out = format!(
+        "Movidos: {} de {total}. Omitidos: {}.",
+        moved.len(),
+        skipped.len()
+    );
+    if cancelled {
+        out = format!(
+            "Operación cancelada por el usuario. {out} Quedan {} sin procesar; el lote quedó a medias.",
+            pending.len()
         );
-        if cancelled {
-            out = format!(
-                "Operación cancelada por el usuario. {out} Quedan {} sin procesar.",
-                total - moved.len() - skipped.len()
-            );
-        }
-        if !skipped.is_empty() {
+    }
+    // A stopped batch lists every item; a complete one is clipped.
+    let limit = if cancelled { MAX_BATCH } else { MOVED_LINES };
+    for list in [&skipped, &pending, &moved] {
+        if !list.is_empty() {
             out.push('\n');
-            out.push_str(&clip_note(skipped.clone(), MOVED_LINES));
+            out.push_str(&clip_note(list.clone(), limit));
         }
-        if !moved.is_empty() {
-            out.push('\n');
-            out.push_str(&clip_note(moved.clone(), MOVED_LINES));
-        }
-        if cancelled || (moved.is_empty() && !skipped.is_empty()) {
-            ToolResult::err(out)
-        } else {
-            ToolResult::ok(out)
-        }
-    })
+    }
+    if !removed.is_empty() {
+        out.push_str(&format!(
+            "\nCarpetas vacías creadas por este lote y retiradas: {}",
+            removed.join(", ")
+        ));
+    }
+    if cancelled || (moved.is_empty() && !skipped.is_empty()) {
+        ToolResult::err(out)
+    } else {
+        ToolResult::ok(out)
+    }
 }

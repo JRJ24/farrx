@@ -91,6 +91,9 @@ fn folder_run<'a>(p: &'a Prepared, _ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResul
         let Ok(i) = parse::<PathInput>(&p.input, "fs_create_folder") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         let path = std::path::Path::new(&i.path);
         if path.is_dir() {
             return ToolResult::ok(format!("La carpeta ya existe: {}", i.path));
@@ -136,6 +139,9 @@ fn new_run<'a>(p: &'a Prepared, _ctx: &'a ToolCtx) -> BoxFuture<'a, ToolResult> 
         let Ok(i) = parse::<WriteInput>(&p.input, "fs_write_new") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         let res = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -178,6 +184,9 @@ fn overwrite_run<'a>(p: &'a Prepared, _ctx: &'a ToolCtx) -> BoxFuture<'a, ToolRe
         let Ok(i) = parse::<WriteInput>(&p.input, "fs_overwrite") else {
             return ToolResult::err("Parámetros no válidos.");
         };
+        if let Err(e) = recheck(&i.path) {
+            return ToolResult::err(e);
+        }
         if !std::path::Path::new(&i.path).is_file() {
             return ToolResult::err(format!("«{}» ya no existe como archivo.", i.path));
         }

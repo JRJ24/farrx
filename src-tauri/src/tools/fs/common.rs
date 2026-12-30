@@ -53,6 +53,37 @@ pub fn present(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
+fn changed(path: &str) -> String {
+    format!(
+        "La ruta «{path}» cambió desde la confirmación (una carpeta o un enlace fue reemplazado); se cancela la operación por seguridad."
+    )
+}
+
+/// TOCTOU guard (S7): `execute()` must not act on a path whose real location is no longer the
+/// one that was prepared, confirmed and checked by the policy. For a path that exists, its real
+/// path must still equal the prepared one (case-insensitive); for one that does not exist yet
+/// (a create target) the deepest existing ancestor must still resolve to itself.
+pub fn recheck(prepared: &str) -> Result<(), String> {
+    if present(prepared) {
+        return match resolve_existing(prepared) {
+            Ok(real) if real.to_lowercase() == prepared.to_lowercase() => Ok(()),
+            _ => Err(changed(prepared)),
+        };
+    }
+    let mut cur = Path::new(prepared).parent();
+    while let Some(a) = cur {
+        if a.exists() {
+            let a = a.to_string_lossy();
+            return match resolve_existing(&a) {
+                Ok(real) if real.to_lowercase() == a.to_lowercase() => Ok(()),
+                _ => Err(changed(prepared)),
+            };
+        }
+        cur = a.parent();
+    }
+    Err(changed(prepared))
+}
+
 /// Drive roots (`C:\`) are never valid sources for move/rename/delete.
 pub fn refuse_drive_root(real: &str) -> Result<(), String> {
     if normalize_windows_path(real).is_some_and(|n| n.len() <= 3) {

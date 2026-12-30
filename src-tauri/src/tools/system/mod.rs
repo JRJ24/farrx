@@ -30,6 +30,17 @@ fn parse<T: for<'de> Deserialize<'de>>(input: &Value, what: &str) -> Result<T, S
         .map_err(|_| format!("Parámetros no válidos para «{what}»: revisa los campos y sus tipos."))
 }
 
+/// TOCTOU guard (S7) for the system tools: `execute()` must not act on a path whose real
+/// location is no longer the one prepared, confirmed and checked by the policy.
+fn recheck_path(prepared: &str) -> Result<(), String> {
+    match crate::policy::realpath::resolve_existing(prepared) {
+        Ok(real) if real.to_lowercase() == prepared.to_lowercase() => Ok(()),
+        _ => Err(format!(
+            "La ruta «{prepared}» cambió desde la confirmación (una carpeta o un enlace fue reemplazado); se cancela la operación por seguridad."
+        )),
+    }
+}
+
 /// Trims and checks a string length in characters.
 fn bounded(label: &str, v: &str, min: usize, max: usize) -> Result<String, String> {
     let t = v.trim();
