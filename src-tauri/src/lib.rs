@@ -245,6 +245,12 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
 
 pub fn run() {
     let app = tauri::Builder::default()
+        // Must be the first plugin: a second launch (e.g. manual start while the
+        // autostarted instance runs in the tray) only shows the existing window,
+        // so there is never a second scheduler on the same database.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            shortcuts::show_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
