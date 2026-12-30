@@ -1,0 +1,19 @@
+import type { Settings } from './types';
+
+export const DEFAULT_MODEL = 'claude-sonnet-5-6';
+
+/** Defaults are restrictive: nothing is allowed until the user adds it. */
+export function defaultSettings(): Settings {
+  return {
+    model: DEFAULT_MODEL,
+    maxSteps: 40,
+    maxCostUsd: 1,
+    modifyMode: 'confirm',
+    allowedFolders: [],
+    allowedApps: [],
+    allowedDomains: [],
+    theme: 'system',
+    confirmScreenshots: true,
+    shortcuts: { toggleWindow: 'Control+Alt+Space', stopAll: 'Control+Alt+X' },
+  };
+}

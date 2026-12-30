@@ -1,0 +1,62 @@
+/**
+ * CONTRACT between the React UI and the Rust core (Tauri commands).
+ * Rust command names are snake_case; Tauri maps camelCase JS argument keys
+ * to snake_case Rust parameters. Every command returns Result<T, String>:
+ * on error the invoke() promise rejects with a Spanish, user-facing message.
+ *
+ * Rust serializes all DTOs with serde `rename_all = "camelCase"` so they match
+ * src/shared/types.ts exactly. Agent events are emitted on the Tauri event
+ * channel AGENT_EVENT with the AgentEvent union (serde tag = "type").
+ */
+import type {
+  AuditEntry,
+  ChatMessageView,
+  ConversationSummary,
+  EgressEntry,
+  SecretsStatus,
+  Settings,
+  ShortcutStatus,
+} from './types';
+
+export const AGENT_EVENT = 'agent-event';
+
+export interface Commands {
+  chat_send: { args: { conversationId: string | null; text: string }; result: { taskId: string; conversationId: string } };
+  chat_list_conversations: { args: Record<string, never>; result: ConversationSummary[] };
+  chat_get_messages: { args: { conversationId: string }; result: ChatMessageView[] };
+  chat_delete_conversation: { args: { conversationId: string }; result: null };
+  agent_stop: { args: Record<string, never>; result: null };
+  confirm_respond: { args: { id: string; approved: boolean }; result: null };
+  audit_list: { args: { limit: number; offset: number }; result: AuditEntry[] };
+  egress_list: { args: { limit: number; offset: number }; result: EgressEntry[] };
+  settings_get: { args: Record<string, never>; result: Settings };
+  /** Partial update; Rust validates the merged result and rejects unknown keys. */
+  settings_update: { args: { patch: Partial<Settings> }; result: Settings };
+  secrets_status: { args: Record<string, never>; result: SecretsStatus };
+  secrets_set_api_key: { args: { apiKey: string }; result: SecretsStatus };
+  secrets_clear_api_key: { args: Record<string, never>; result: SecretsStatus };
+  app_shortcut_status: { args: Record<string, never>; result: ShortcutStatus };
+  window_set_pinned: { args: { pinned: boolean }; result: null };
+  /** Native folder picker; null when cancelled. */
+  dialog_pick_folder: { args: Record<string, never>; result: string | null };
+}
+
+export type CommandName = keyof Commands;
+export const COMMAND_NAMES: readonly CommandName[] = [
+  'chat_send',
+  'chat_list_conversations',
+  'chat_get_messages',
+  'chat_delete_conversation',
+  'agent_stop',
+  'confirm_respond',
+  'audit_list',
+  'egress_list',
+  'settings_get',
+  'settings_update',
+  'secrets_status',
+  'secrets_set_api_key',
+  'secrets_clear_api_key',
+  'app_shortcut_status',
+  'window_set_pinned',
+  'dialog_pick_folder',
+];

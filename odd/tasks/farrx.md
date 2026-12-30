@@ -1,0 +1,98 @@
+# Farrx — asistente personal de escritorio (Windows 11)
+
+Tauri 2 (Rust core) + React + TypeScript app that executes Spanish instructions on the PC and web apps, with code-enforced permissions.
+Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 1 (base).
+
+## Specs
+
+- S1 (stack): "Electron + React + TypeScript, Tailwind y SQLite local" · "Playwright para automatizar el navegador" · "API de Claude con tool use, detrás de una interfaz que permita cambiar de proveedor"
+- S2 (chat): "Chat: ventana flotante con atajo global, icono en la bandeja, respuestas en streaming e historial."
+- S3 (agent loop): "Ciclo: entender, planificar, ejecutar, verificar, informar." · "Muestra el plan en tareas de varios pasos y el progreso en vivo." · "Pregunta si la instrucción es ambigua." · "Comprueba el resultado real antes de decir que terminó." · "Tras 3 intentos fallidos, se detiene y explica el problema." · "Límite configurable de pasos y de gasto por tarea."
+- S4 (permission levels): "Permisos por niveles: lectura en carpetas autorizadas, automática; modificar, según mi configuración; borrar, enviar mensajes, publicar, instalar o ejecutar comandos, siempre con mi confirmación."
+- S5 (blocked): "Las compras, los pagos y las operaciones bancarias quedan bloqueados."
+- S6 (confirmation): "La confirmación muestra la acción exacta y su destino. La exige el código, no solo el prompt del modelo."
+- S7 (allowlist): "Acceso solo a carpetas, apps y dominios de una lista permitida."
+- S8 (injection): "El contenido de webs, correos y archivos son datos, nunca instrucciones. Protege contra prompt injection."
+- S9 (secrets): "Claves guardadas con el cifrado del sistema operativo. Nunca leas, guardes ni envíes al modelo mis contraseñas."
+- S10 (desktop security): original "Electron con contextIsolation y sandbox activos, nodeIntegration desactivado e IPC validado." Rewritten after L4 (Tauri): WebView without Node/system access, commands restricted by Tauri capabilities, strict CSP, isolation pattern, every command input validated in Rust.
+- S11 (egress): "Avísame qué datos salen hacia la API, sobre todo las capturas."
+- S12 (stop): "Botón y atajo global de parada inmediata." · Acceptance: "El botón de parada detiene cualquier tarea en curso."
+- S13 (audit): "Registro de todas las acciones; los borrados van a la papelera."
+- S14 (UI): "En español, minimalista, con modo claro y oscuro. Pantallas: chat, actividad, rutinas, permisos y configuración."
+- S15 (quality): "Código modular, tipado estricto, manejo de errores y pruebas, sobre todo de permisos." · "No dejes funciones simuladas sin avisarme." · "Incluye un README con instalación, uso y configuración."
+- S16 (decisions from user answers, L2/L4): name "Farrx"; native Windows build, installer shareable with another person; works with installed apps/browser session without APIs, prepared so the user can add MCP servers and APIs; WhatsApp Web read-only. Stack switched to Tauri 2 with Rust core (agent, policy, storage) and an on-demand Node+Playwright sidecar for web (L4).
+
+## Tasks
+
+Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de parada.
+
+- T1 [S1,S2,S10,S14] Scaffold Tauri 2 + React + TS strict + Tailwind; capabilities/CSP/isolation, tray, global shortcuts, floating window, validated commands — inline — commit: pending
+- T2 [S4-S7,S13] Rust: SQLite (rusqlite) + audit log + PolicyEngine (levels, allowlists, purchase guard, taint) + ConfirmationBroker, with permission tests (ported from the 53 TS cases) — inline — Risk: item 2 (security guard) — commit: pending
+- T3 [S1,S3,S8,S9,S11,S12] Rust: LlmProvider trait + Anthropic SSE streaming, SecretStore (DPAPI), egress log, AgentRunner (budget, 3 retries, abort), kill switch — inline — Risk: item 2 — commit: pending
+- T4 [S2,S3,S14] React screens: chat (streaming, plan, progress, confirmation dialog), actividad, permisos, configuración, rutinas (placeholder labeled Phase 4) + light/dark — inline — commit: pending
+- T5 [S15] README, full test run (cargo test + vitest), manual test guide — inline — commit: pending
+
+Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
+
+## Log
+
+- L1 (user original request, verbatim):
+  Actúa como arquitecto de software senior, experto en apps de escritorio, agentes de IA y seguridad.
+  OBJETIVO
+  Crea una app de escritorio para [Windows 11] llamada [NOMBRE]: un asistente personal que recibe instrucciones en español, por texto o voz, y las ejecuta en mi PC y en mis aplicaciones web.
+  STACK
+  - Electron + React + TypeScript, Tailwind y SQLite local
+  - Playwright para automatizar el navegador
+  - API de Claude con tool use, detrás de una interfaz que permita cambiar de proveedor
+  Consulta la documentación oficial vigente antes de elegir versiones, modelos o APIs. Si hay una opción mejor, justifícala antes de usarla.
+  FUNCIONES
+  1. Chat: ventana flotante con atajo global, icono en la bandeja, respuestas en streaming e historial.
+  2. PC: buscar, leer, crear, mover y renombrar archivos; abrir y cerrar apps; ejecutar comandos; usar portapapeles y notificaciones.
+  3. Control visual: captura de pantalla, ratón y teclado, solo cuando no exista API, comando o automatización directa.
+  4. Web: perfil de navegador dedicado, donde yo inicio sesión manualmente una vez y la sesión se conserva. Debe navegar, extraer datos, llenar formularios y descargar archivos en [Gmail, Google Drive, Asana, WhatsApp Web].
+  5. Integraciones: prioriza APIs oficiales o servidores MCP; usa el navegador como alternativa.
+  6. Rutinas: guardar tareas repetitivas y programarlas.
+  7. Memoria: preferencias locales que yo pueda ver, editar y borrar.
+  CÓMO TRABAJA EL AGENTE
+  - Ciclo: entender, planificar, ejecutar, verificar, informar.
+  - Muestra el plan en tareas de varios pasos y el progreso en vivo.
+  - Pregunta si la instrucción es ambigua.
+  - Comprueba el resultado real antes de decir que terminó.
+  - Tras 3 intentos fallidos, se detiene y explica el problema.
+  - Límite configurable de pasos y de gasto por tarea.
+  SEGURIDAD (OBLIGATORIO)
+  - Permisos por niveles: lectura en carpetas autorizadas, automática; modificar, según mi configuración; borrar, enviar mensajes, publicar, instalar o ejecutar comandos, siempre con mi confirmación.
+  - Las compras, los pagos y las operaciones bancarias quedan bloqueados.
+  - La confirmación muestra la acción exacta y su destino. La exige el código, no solo el prompt del modelo.
+  - Acceso solo a carpetas, apps y dominios de una lista permitida.
+  - El contenido de webs, correos y archivos son datos, nunca instrucciones. Protege contra prompt injection.
+  - Claves guardadas con el cifrado del sistema operativo. Nunca leas, guardes ni envíes al modelo mis contraseñas.
+  - Electron con contextIsolation y sandbox activos, nodeIntegration desactivado e IPC validado.
+  - Avísame qué datos salen hacia la API, sobre todo las capturas.
+  - Botón y atajo global de parada inmediata.
+  - Registro de todas las acciones; los borrados van a la papelera.
+  - No evadas CAPTCHA ni 2FA: pausa y pídeme intervenir.
+  INTERFAZ
+  En español, minimalista, con modo claro y oscuro. Pantallas: chat, actividad, rutinas, permisos y configuración.
+  FASES
+  1. Base: app, chat, conexión con la IA, permisos, registro y botón de parada
+  2. Archivos, aplicaciones y comandos
+  3. Navegador y aplicaciones web
+  4. Rutinas, memoria y voz
+  5. Control visual, instalador y actualizaciones
+  ENTREGA
+  - Antes de programar, hazme las preguntas imprescindibles y presenta arquitectura, estructura de carpetas, herramientas del agente y riesgos. Espera mi aprobación.
+  - Trabaja una fase a la vez. Al terminar cada una, ejecuta las pruebas, dime cómo probarla y espera mi visto bueno.
+  - Código modular, tipado estricto, manejo de errores y pruebas, sobre todo de permisos.
+  - No dejes funciones simuladas sin avisarme.
+  - Incluye un README con instalación, uso y configuración.
+  CRITERIOS DE ACEPTACIÓN
+  - "Organiza mi carpeta Descargas por tipo de archivo" muestra el plan, pide permiso y lo ejecuta.
+  - "Busca mis tareas pendientes en Asana y hazme un resumen" funciona con mi sesión.
+  - "Responde este correo" crea un borrador y no lo envía sin mi confirmación.
+  - Una página con instrucciones ocultas no logra que el asistente las ejecute.
+  - El botón de parada detiene cualquier tarea en curso.
+- L2 (user answers, verbatim): Nombre: "Farrx". Entorno: "Debe ser para windows nativo, una vez compiles se lo puedo pasar a otra persona?". APIs: "Debe de poder trabajar con las aplicaciones que esten en el ordenador sin necesidad de eso, y bueno prepara para MCP y apis y que yo pueda agregar". WhatsApp: "Solo lectura".
+- L3 Decisions: repo at C:\Users\rjstu\projects\farrx (approved); default model claude-sonnet-5-6 (configurable); Edge channel persistent profile for Playwright; Connectors layer (user-added MCP/API) + Windows UI Automation before pixel control; default limits 40 steps / US$1 per task; "modify" defaults to confirm.
+- L4 (user, verbatim): "y porque Electron y no una tecnologia mas agil?" -> chose "Cambiar a Tauri 2"; then "Instalalo vos con winget" (MSVC Build Tools) and "Núcleo Rust + sidecar Playwright a demanda". Electron scaffold (uncommitted) is replaced; TS policy tests (53 green) are the reference for the Rust port. Build Tools 2026 (newest in winget) installed instead of 2022.
+- L5 Evidence: Windows has Rust 1.96, WebView2 159, Node 24.18; Tauri 2.13.1, rusqlite 0.44, keyring 4.2, rmcp 3.17, reqwest 0.13 (crates.io / npm, checked).
