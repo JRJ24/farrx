@@ -205,3 +205,28 @@ test('22 interactive elements are prioritized over navigation roles under the 30
   const iRow = s.result.elements.findIndex((e: any) => e.role === 'listitem');
   assert.ok(iBtn >= 0 && iBtn < iRow);
 });
+
+test('S7 hrefs are returned absolute (resolved) in snapshot and describe', async () => {
+  const o = await open('/links.html');
+  assert.equal(o.ok, true, JSON.stringify(o));
+  const s = await sc.call('snapshot');
+  const hrefOf = (n: string) => find(s, n).href;
+  assert.equal(hrefOf('Relativo'), srv.base + '/sub/page.html');
+  assert.equal(hrefOf('Raiz'), srv.base + '/root.html');
+  assert.equal(hrefOf('Script'), 'javascript:void(0)');
+  assert.match(hrefOf('Datos'), /^data:/);
+  assert.equal(hrefOf('Protocolo'), 'http://otro.example/x');
+  assert.equal(find(s, 'Boton').href, null);
+  const d = await sc.call('describe', { ref: find(s, 'Relativo').ref });
+  assert.equal(d.result.href, srv.base + '/sub/page.html');
+});
+
+test('S7 blank: leaves the current page for about:blank', async () => {
+  await open('/article.html');
+  const b = await sc.call('blank');
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(b.result.page.url, 'about:blank');
+  const s = await sc.call('snapshot');
+  assert.equal(s.result.page.url, 'about:blank');
+  assert.doesNotMatch(s.result.text, /Cuerpo visible/);
+});

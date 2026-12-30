@@ -55,6 +55,7 @@ When `challenge` is not null, the Rust core pauses the task and asks the user to
 | `select` | `{"ref": string, "value": string}` | `{"page": Page}` |
 | `press` | `{"key": "Enter" \| "Tab" \| "Escape" \| "ArrowDown" \| "ArrowUp", "ref"?: string}` | `{"page": Page}` |
 | `download` | `{"ref": string}` | `{"file": string (absolute path in --downloads), "suggestedName": string, "size": number, "page": Page}` |
+| `blank` | `{}` | `{"page": Page}`. Navigates the active tab to `about:blank` (the only non-http(s) URL the sidecar ever loads). The Rust core calls it when an action left the browser on a page that is not allowed (not http(s), not in the allowlist, or financial). |
 | `focus_window` | `{}` | `{}`. Brings the browser window to the front so the user can act. |
 | `close` | `{}` | `{}`. Closes the browser, then the process exits 0. |
 
@@ -94,6 +95,12 @@ The Rust core calls `describe` from `prepare()` to classify the action before po
 - **dangerous** (always confirmed): the label matches send, publish, delete, accept or invite words, or the element submits a form.
 - **blocked**: the label is a purchase or payment text.
 - **modify**: anything else.
+
+Hardening contracts the Rust core relies on:
+
+- `href` in `snapshot`/`describe` is always the **resolved absolute** URL (`el.href`), never the raw attribute. The core treats any non-empty `href` as a URL target and refuses `javascript:`, `data:`, `blob:`, `file:` links.
+- After open/click/navigate/submit/press (and when a popup becomes the active page) the core checks `page.url`; if it is off-list it sends `blank`.
+- Error `message` texts are for logs: the core never shows them to the model (it maps each `code` to a fixed Spanish text).
 
 ## Lifecycle
 

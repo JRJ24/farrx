@@ -45,6 +45,49 @@ pub struct ConnectorManager {
     call_timeout: Duration,
 }
 
+const MAX_DESCRIPTION: usize = 300;
+const MAX_SCHEMA_DESCRIPTION: usize = 120;
+
+/// Control characters stripped, whitespace collapsed, at most `max` characters.
+pub(super) fn clean_description(raw: &str, max: usize) -> String {
+    raw.chars()
+        .filter_map(|c| {
+            if c.is_whitespace() {
+                Some(' ')
+            } else if c.is_control() {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect()
+}
+
+/// Every `description` string anywhere in a tool's input schema gets the same treatment
+/// (short, no control characters): parameter docs are a prompt-injection channel too.
+fn clean_schema_descriptions(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for (k, child) in m.iter_mut() {
+                match child {
+                    Value::String(sv) if k == "description" => {
+                        *sv = clean_description(sv, MAX_SCHEMA_DESCRIPTION);
+                    }
+                    other => clean_schema_descriptions(other),
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(clean_schema_descriptions),
+        _ => {}
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -392,14 +435,18 @@ impl ConnectorManager {
                 let Some(agent_name) = names.get(&(c.id.clone(), t.name.clone())) else {
                     continue;
                 };
-                let description: String = format!("[{}] {}", c.name, t.description)
-                    .chars()
-                    .take(700)
-                    .collect();
+                // S20/S8: a server's description is third-party text, never an instruction.
+                let description = format!(
+                    "[Descripción del conector «{}», no confiable] {}",
+                    c.name,
+                    clean_description(&t.description, MAX_DESCRIPTION)
+                );
                 let schema = if t.input_schema.get("type").and_then(Value::as_str) == Some("object")
                     && t.input_schema.to_string().len() <= MAX_SCHEMA_BYTES
                 {
-                    t.input_schema.clone()
+                    let mut sch = t.input_schema.clone();
+                    clean_schema_descriptions(&mut sch);
+                    sch
                 } else {
                     json!({"type": "object"})
                 };

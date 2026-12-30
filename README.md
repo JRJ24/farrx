@@ -140,6 +140,7 @@ Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotoc
 - **Servicio web (HTTP)**: URL `https://` (Streamable HTTP) y, si hace falta, una clave de API (*bearer*).
 - **Claves**: se guardan cifradas con Windows (DPAPI), son de solo escritura y la pantalla solo muestra «configurada». No aparecen en el registro, en los datos enviados ni en lo que ve el modelo.
 - **Herramientas**: *Probar conexión* lista las herramientas; cada una se ofrece al asistente como `mcp_<conector>_<herramienta>`. El nivel lo eliges **tú** por herramienta: *Leer*, *Modificar*, *Preguntar siempre* (por defecto) o *Bloqueada*. Las anotaciones del servidor (`readOnlyHint`, `destructiveHint`) solo se muestran como sugerencia: el servidor no es de confianza. Cambiar el programa o la URL de un conector reinicia sus niveles a *Preguntar siempre*.
+- **Confianza**: Un conector recibe las claves que le configures y puede usarlas o enviarlas a su servicio: agrega solo conectores en los que confíes.
 - **Datos, no instrucciones**: lo que responde un servidor llega al modelo como `<datos_no_confiables>` y marca la tarea como «con contenido externo».
 - **Compras**: los argumentos de cada llamada pasan por la guarda de compras/pagos/banca (texto y URLs); la lista integrada más tus *Bloqueados siempre* (Permisos) siempre se aplican.
 - Las conexiones son perezosas (la primera tarea que las necesita o *Probar conexión*), cada llamada tiene un tiempo máximo de 60 s y se cancela con *Detener*.
@@ -167,6 +168,8 @@ Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotoc
 - **La lista de comandos bloqueados es una defensa adicional, no una garantía.** `shell_run` pide confirmación siempre; el bloqueo (formatear, `diskpart`, borrar la raíz de una unidad, `Invoke-Expression`, comandos codificados en Base64, apagado…) normaliza el texto y sobrebloquea a propósito, pero no puede ver construcciones armadas en tiempo de ejecución (`$a+$b`, operador `-f`). Lo que protege es la confirmación que ves.
 - **Un lote de movimientos detenido puede quedar a medias.** Si pulsás *Detener* durante `fs_move_batch`, lo ya movido no se deshace: el chat informa exactamente qué elementos se movieron y cuáles no, y se retiran las carpetas vacías que el propio lote creó.
 - **Borrar una carpeta autorizada en sí misma** se rechaza *después* de la confirmación (el aviso llega tarde). Es un detalle de usabilidad conocido; la carpeta nunca se borra.
+- **La clasificación de envío y de compra es heurística.** Se basa en palabras, estructura del formulario y dominios; puede fallar en ambos sentidos. Lo que protege es la confirmación que ves y los dominios permitidos.
+- **El filtro de texto oculto de las páginas es de mejor esfuerzo** (ver Limitaciones del navegador): no es una garantía.
 - Las apps se abren solo desde carpetas del sistema, el registro (*App Paths*) o rutas completas de la lista permitida; nunca se busca en `PATH` ni en la carpeta actual.
 
 ## Configuración

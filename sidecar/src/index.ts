@@ -182,6 +182,14 @@ const handlers: Record<string, (p: Params) => Promise<unknown>> = {
     return { file, suggestedName, size: fs.statSync(file).size, page: await pageInfo() };
   },
 
+  /** Safety net for the Rust core: leave whatever page is active and show about:blank. */
+  async blank() {
+    const page = await ensurePage();
+    try { await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 10000 }); }
+    catch (e) { if (mapError(e).code === 'browser_closed') throw mapError(e); fail('navigation_failed', 'No se pudo volver a una página en blanco.'); }
+    return { page: await pageInfo() };
+  },
+
   async focus_window() { await (await ensurePage()).bringToFront(); return {}; },
 
   async close() { closing = true; await ctx.close().catch(() => {}); return {}; },

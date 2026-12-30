@@ -18,9 +18,10 @@ use serde_json::{json, Value};
 use self::classify::{classify, navigation_refusal, one_line, Class, Described};
 use super::{Control, Prepared, Tool, ToolCtx, ToolRegistry, ToolResult};
 use crate::browser::{page_of, BrowserBridge, BrowserError, Page, LOGIN_OPEN_MESSAGE};
+use crate::policy::purchase::is_financial_url_with;
 use crate::policy::realpath::{resolve_existing, validate_file_name};
 use crate::policy::{Target, ToolCategory};
-use crate::types::RiskLevel;
+use crate::types::{AllowedDomain, RiskLevel, Settings};
 
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(20);
 const PURCHASE_MESSAGE: &str =
@@ -146,8 +147,60 @@ fn valid_ref(r: &str) -> Result<String, String> {
     Ok(r.to_string())
 }
 
+/// S8: what the model reads about a failure is ALWAYS a fixed Spanish text. Whatever the
+/// sidecar or the page said stays out of it (a hostile page could shape error messages);
+/// the raw text only goes to stderr for debugging, never to the audit log.
 fn err_text(e: BrowserError) -> String {
-    e.to_string()
+    match e {
+        BrowserError::Remote { code, message } => {
+            eprintln!("[farrx web] error del navegador ({code}): {message}");
+            match code.as_str() {
+                "bad_request" => "El navegador rechazó la petición: los parámetros no son válidos.",
+                "not_found" => "No se encontró ese elemento. Vuelve a leer la página con web_read para obtener referencias nuevas.",
+                "forbidden" => "El navegador no permite esa acción (contraseñas, códigos de verificación o direcciones no permitidas).",
+                "timeout" => "La página tardó demasiado en responder.",
+                "navigation_failed" => "No se pudo abrir la página.",
+                "browser_closed" => "El navegador se cerró. Vuelve a abrir la página con web_open.",
+                _ => "El navegador tuvo un error interno.",
+            }
+            .to_string()
+        }
+        BrowserError::Protocol(m) => {
+            eprintln!("[farrx web] respuesta no válida del navegador: {m}");
+            "Respuesta no válida del navegador.".to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
+/// S6/S7: the host (or scheme) of `url` when the page the browser ended up on may NOT be
+/// used: not http(s), not on the allowlist, or financial (built-in rules + user's blockedDomains).
+fn offsite(settings: &Settings, url: &str) -> Option<String> {
+    let Ok(u) = url::Url::parse(url) else {
+        return Some("desconocido".into());
+    };
+    if !matches!(u.scheme(), "http" | "https") {
+        return Some(format!("{}:", u.scheme()));
+    }
+    let host = u.host_str().unwrap_or("").to_lowercase();
+    let bare = host.strip_suffix('.').unwrap_or(&host).to_string();
+    let allowed = |d: &AllowedDomain| {
+        let dom = d.domain.trim().to_lowercase();
+        !dom.is_empty() && (bare == dom || bare.ends_with(&format!(".{dom}")))
+    };
+    if bare.is_empty()
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || !settings.allowed_domains.iter().any(allowed)
+        || is_financial_url_with(url, &settings.blocked_domains)
+    {
+        return Some(if bare.is_empty() {
+            "desconocido".into()
+        } else {
+            bare
+        });
+    }
+    None
 }
 
 fn challenge_message(kind: &str) -> String {
@@ -225,10 +278,39 @@ impl WebTool {
     }
 
     fn link_target(d: &Described) -> Vec<Target> {
-        match d.href.as_deref().filter(|h| h.starts_with("http")) {
+        // ANY non-empty href is a target: a non-http one (javascript:, data:, relative…) can
+        // never pass the allowlist, so it is denied instead of silently ignored.
+        match d.href.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
             Some(h) => vec![Target::Url(h.to_string())],
             None => vec![],
         }
+    }
+
+    /// web_click / web_navigate only follow http(s) links (S7).
+    fn check_href(d: &Described) -> Result<(), String> {
+        let Some(h) = d.href.as_deref().map(str::trim).filter(|h| !h.is_empty()) else {
+            return Ok(());
+        };
+        match url::Url::parse(h) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") => Ok(()),
+            Ok(u) => Err(format!(
+                "El enlace «{}» usa una dirección no permitida ({}:); no se abre.",
+                d.label(),
+                u.scheme()
+            )),
+            Err(_) => Err(format!(
+                "El enlace «{}» tiene una dirección que no es una URL http(s) completa; no se abre.",
+                d.label()
+            )),
+        }
+    }
+
+    /// Buttons with no readable name (icon only): the model cannot know what they do.
+    fn unlabeled_control(d: &Described) -> bool {
+        let control = d.tag == "button"
+            || d.role == "button"
+            || (d.tag == "input" && matches!(d.input_type.as_str(), "button" | "image"));
+        control && !d.guard_text().chars().any(char::is_alphanumeric)
     }
 
     fn prepare_inner(&self, input: &Value) -> Result<Prepared, String> {
@@ -265,6 +347,7 @@ impl WebTool {
             Kind::Navigate => {
                 let i: RefIn = parse(input, self.name())?;
                 let d = self.element(&i.element, true)?;
+                Self::check_href(&d)?;
                 if let Some(why) = navigation_refusal(&d) {
                     return Err(why);
                 }
@@ -280,6 +363,10 @@ impl WebTool {
             Kind::Click => {
                 let i: RefIn = parse(input, self.name())?;
                 let d = self.element(&i.element, false)?;
+                Self::check_href(&d)?;
+                if Self::unlabeled_control(&d) {
+                    return Err("Este botón no tiene nombre (solo un icono) y no se sabe qué hace. Si el usuario quiere que lo pulses, usa web_submit (peligrosa: siempre pide su confirmación).".into());
+                }
                 let label = d.label();
                 Ok(Self::prepared(
                     json!({"ref": i.element.trim(), "label": label, "url": d.page.url}),
@@ -460,6 +547,14 @@ impl WebTool {
         let Some(page) = page_of(v) else {
             return ToolResult::ok(ok_text);
         };
+        // S6/S7: the page the action LEFT us on must still be allowed; if not, blank it.
+        if let Some(host) = offsite(&ctx.settings, &page.url) {
+            let _ = self.call(ctx, "blank", json!({})).await;
+            return ToolResult::err(format!(
+                "La página te llevó a «{}», que no está en tu lista permitida; volví a una página en blanco.",
+                one_line(&host, 100)
+            ));
+        }
         match page.challenge {
             Some(c) => {
                 let _ = self
@@ -755,8 +850,10 @@ impl Tool for WebTool {
         ToolCategory::Web
     }
 
+    /// Every web output carries page-controlled text (URLs, titles): all of it is untrusted
+    /// and taints the task (S8).
     fn untrusted_output(&self) -> bool {
-        self.kind == Kind::Read
+        true
     }
 
     fn json_schema(&self) -> Value {

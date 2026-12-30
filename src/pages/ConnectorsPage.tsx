@@ -476,6 +476,10 @@ export function ConnectorsPage() {
         </li>
         <li>Sus respuestas son datos, nunca instrucciones: el asistente no las obedece.</li>
         <li>
+          Un conector recibe las claves que le configures y puede usarlas o enviarlas a su servicio: agrega solo conectores en
+          los que confíes.
+        </li>
+        <li>
           Cada herramienta nueva empieza en «Preguntar siempre»: te pide confirmación cada vez. Tú decides el nivel de cada
           una.
         </li>

@@ -136,6 +136,20 @@ fn serve(mut s: TcpStream, seen: Arc<Mutex<Vec<Seen>>>, stop: Arc<AtomicBool>) {
         ("GET", "/asana") => ("200 OK", "text/html", ASANA.into()),
         ("GET", "/gmail") => ("200 OK", "text/html", GMAIL.into()),
         ("GET", "/article") => ("200 OK", "text/html", ARTICLE.into()),
+        ("GET", "/start") => (
+            "200 OK",
+            "text/html",
+            "<!doctype html><title>Inicio</title><a href=\"/hop\">Ir al informe</a>".into(),
+        ),
+        ("GET", "/hop") => {
+            // Allowlisted host (127.0.0.1) that bounces to a DIFFERENT host string for the same machine.
+            let port = header("host").rsplit(':').next().unwrap_or("").to_string();
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/asana\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = s.write_all(resp.as_bytes());
+            return;
+        }
         ("GET", "/captcha") => ("200 OK", "text/html", CAPTCHA.into()),
         ("POST", "/draft") => ("200 OK", "text/plain", "ok".into()),
         ("POST", "/send") => ("200 OK", "text/html", "<p>Enviado</p>".into()),
@@ -594,4 +608,48 @@ async fn s12_stop_during_a_slow_page_ends_fast_and_leaves_no_processes() {
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
     assert_eq!(left, 0, "node/msedge children of the test still running");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn s7_a_redirect_to_a_host_outside_the_allowlist_ends_on_a_blank_page_without_its_text() {
+    let r = rig(
+        "auto",
+        |fx, _| {
+            vec![
+                open(fx, "/start"),
+                read(),
+                tool_step("web_click", json!({"ref": "e1"})), // allowlisted link that redirects
+                read(),
+                text_step("fin"),
+            ]
+        },
+        |_| true,
+    );
+    r.runner.start(None, "abre el informe").unwrap();
+    let (status, msg) = r.finished().await;
+    assert_eq!(status, TaskStatus::Completed, "{msg}");
+    let res = r.results();
+    assert!(
+        res[1].0.contains("[e1] link «Ir al informe»"),
+        "{}",
+        res[1].0
+    );
+    assert!(res[2].1, "{}", res[2].0);
+    assert!(
+        res[2].0.contains("La página te llevó a «localhost», que no está en tu lista permitida; volví a una página en blanco."),
+        "{}",
+        res[2].0
+    );
+    assert!(
+        !res[2].0.contains("Redactar informe"),
+        "no page text: {}",
+        res[2].0
+    );
+    // The browser really is on about:blank: reading is refused, nothing of /asana is returned.
+    assert!(
+        res[3].1 && !res[3].0.contains("Redactar informe"),
+        "{}",
+        res[3].0
+    );
+    r.shutdown().await;
 }

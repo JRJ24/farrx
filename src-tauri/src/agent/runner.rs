@@ -60,6 +60,8 @@ enum RunKind {
 
 struct ToolRun {
     content: String,
+    /// Redacted content before the untrusted wrapper (what the user may be shown).
+    plain: String,
     is_error: bool,
     kind: RunKind,
     control: Option<Control>,
@@ -68,6 +70,7 @@ struct ToolRun {
 impl ToolRun {
     fn failure(kind: RunKind, content: String) -> Self {
         Self {
+            plain: content.clone(),
             content,
             is_error: true,
             kind,
@@ -389,7 +392,10 @@ impl AgentRunner {
                     RunKind::Denied | RunKind::Rejected => {}
                 }
                 if run.control == Some(Control::AskUser) && !run.is_error {
-                    question = Some(run.content.clone());
+                    // The model-facing result stays wrapped (and the task tainted), but the question
+                    // shown to the user is the unwrapped text: AskUser texts from web tools are fixed
+                    // Farrx messages (challenge pause) or the model's own request, never page text.
+                    question = Some(run.plain.clone());
                     results.push(LlmContentBlock::ToolResult {
                         tool_use_id: id,
                         content: "Pregunta enviada al usuario; espera su respuesta.".into(),
@@ -680,6 +686,7 @@ impl AgentRunner {
         };
 
         let mut content = redact(&result.content);
+        let plain = content.clone();
         if tool.untrusted_output() {
             *tainted = true;
             content = wrap_untrusted(name, &content);
@@ -708,6 +715,7 @@ impl AgentRunner {
         );
         ToolRun {
             content,
+            plain,
             is_error: !result.ok,
             kind: RunKind::Executed { ok: result.ok },
             control: result.control,

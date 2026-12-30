@@ -16,6 +16,8 @@ pub struct Described {
     pub text: String,
     pub role: String,
     pub tag: String,
+    /// Input type (`button`, `image`, `submit`…), empty when unknown.
+    pub input_type: String,
     /// Optional describe fields (absent = unknown, treated conservatively by web_navigate).
     pub in_form: bool,
     pub in_list_row: bool,
@@ -37,6 +39,7 @@ impl Described {
             text: s("text").unwrap_or_default(),
             role: s("role").unwrap_or_default().to_lowercase(),
             tag: s("tag").unwrap_or_default().to_lowercase(),
+            input_type: s("type").unwrap_or_default().to_lowercase(),
             in_form: b("inForm"),
             in_list_row: b("inListRow"),
             is_editable: b("isEditable"),
