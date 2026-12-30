@@ -3,6 +3,7 @@
 pub mod engine;
 pub mod paths;
 pub mod purchase;
+pub mod realpath;
 pub mod types;
 
 pub use engine::{evaluate_policy, PolicyRequest};

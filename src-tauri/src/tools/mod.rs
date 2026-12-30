@@ -2,7 +2,9 @@
 //! so the PolicyEngine (not the model) decides whether it may run.
 
 pub mod agent_tools;
+pub mod fs;
 pub mod registry;
+pub mod system;
 
 use std::sync::{Arc, Mutex};
 
@@ -110,4 +112,9 @@ pub trait Tool: Send + Sync {
     fn prepare(&self, input: &Value) -> Result<Prepared, String>;
     fn execute<'a>(&'a self, prepared: &'a Prepared, ctx: &'a ToolCtx)
         -> BoxFuture<'a, ToolResult>;
+}
+
+/// Desktop notifications, injected so system tools stay testable (Phase 2).
+pub trait Notifier: Send + Sync {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String>;
 }

@@ -1,7 +1,7 @@
 # Farrx — asistente personal de escritorio (Windows 11)
 
 Tauri 2 (Rust core) + React + TypeScript app that executes Spanish instructions on the PC and web apps, with code-enforced permissions.
-Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 1 (base).
+Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 2 (archivos, aplicaciones y comandos).
 
 ## Specs
 
@@ -22,6 +22,9 @@ Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 
 - S15 (quality): "Código modular, tipado estricto, manejo de errores y pruebas, sobre todo de permisos." · "No dejes funciones simuladas sin avisarme." · "Incluye un README con instalación, uso y configuración."
 - S16 (decisions from user answers, L2/L4): name "Farrx"; native Windows build, installer shareable with another person; works with installed apps/browser session without APIs, prepared so the user can add MCP servers and APIs; WhatsApp Web read-only. Stack switched to Tauri 2 with Rust core (agent, policy, storage) and an on-demand Node+Playwright sidecar for web (L4).
 
+- S17 (PC, Phase 2): "PC: buscar, leer, crear, mover y renombrar archivos; abrir y cerrar apps; ejecutar comandos; usar portapapeles y notificaciones."
+- S18 (acceptance, Phase 2): "\"Organiza mi carpeta Descargas por tipo de archivo\" muestra el plan, pide permiso y lo ejecuta."
+
 ## Tasks
 
 Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de parada.
@@ -31,6 +34,12 @@ Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de
 - T3 [S1,S3,S8,S9,S11,S12] Rust: LlmProvider trait + Anthropic SSE streaming, SecretStore (DPAPI), egress log, AgentRunner (budget, 3 retries, abort), kill switch — workers — Risk: item 2 — commit: cbfda67 + fix e22932b
 - T4 [S2,S3,S14] React screens: chat (streaming, plan, progress, confirmation dialog), actividad, permisos, configuración, rutinas (placeholder labeled Phase 4) + light/dark — worker mya85vtt — commit: 598950e (typecheck 0, vitest 22/22, vite build 0; assess medium, not due: under_budget, pending slice from e5fc89a)
 - T5 [S15] README, full test run (cargo test + vitest), manual test guide — inline — commit: e7fcb62 (guide delivered in chat)
+
+Phase 2 — Archivos, aplicaciones y comandos.
+
+- T6 [S4,S7,S8,S13,S17,S18] File tools: search, list, read (untrusted), stat, create folder, write file (overwrite = dangerous), move, rename, batch move (one confirmation), delete to Recycle Bin (dangerous); realpath before policy — worker — Risk: item 2 — commit: pending
+- T7 [S4,S5,S7,S8,S12,S17] System tools: open/close/list allowed apps, run command (dangerous, cwd in allowed folder, blocked catastrophic commands, timeout, kill process tree on stop), clipboard read (dangerous) / write (modify), notifications — worker — Risk: item 2 — commit: pending
+- T8 [S3,S17,S18] Integration: system prompt for PC tools, end-to-end runner test of "Organiza mi carpeta Descargas por tipo de archivo" on a scratch folder, UI hints, README — inline — commit: pending
 
 Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
 
@@ -97,3 +106,4 @@ Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400
 - L4 (user, verbatim): "y porque Electron y no una tecnologia mas agil?" -> chose "Cambiar a Tauri 2"; then "Instalalo vos con winget" (MSVC Build Tools) and "Núcleo Rust + sidecar Playwright a demanda". Electron scaffold (uncommitted) is replaced; TS policy tests (53 green) are the reference for the Rust port. Build Tools 2026 (newest in winget) installed instead of 2022.
 - L5 Evidence: Windows has Rust 1.96, WebView2 159, Node 24.18; Tauri 2.13.1, rusqlite 0.44, keyring 4.2, rmcp 3.17, reqwest 0.13 (crates.io / npm, checked).
 - L6 Evidence (Phase 1 close): cargo fmt --check 0, clippy -D warnings 0, cargo test 131/131, npm typecheck 0, vitest 22/22, debug app build ok (worker). Native RDD review unavailable: START failed "candidate-owner-parent-chmod-ineffective" (repo on /mnt/c DrvFs without POSIX metadata); no lineage created. Independent gentle-ai-verify (static, no probes): S3,S4,S6-S11,S13 met; S5 BLOCKER (unlisted bank host "mybank.example"), S12 gap (tool ignoring cancellation), S13 gap (best-effort audit). Fixed test-first in e22932b (RED 3 failing -> GREEN). Residual: purchase guard is heuristic; 8.3 short-name aliases must be resolved by Phase 2 fs tools (realpath) before policy.
+- L7 (user, verbatim): "vamos a la fase 2". Phase 1 manual test pending on the user's side (API credit: key lives in Individual Org without balance; Team Console org not linked/invited). Groundwork commit: deps (trash, arboard, tauri-plugin-notification, windows features), policy/realpath.rs (canonicalize before policy: 8.3 names, links, traversal), Notifier trait, tools::fs / tools::system register hooks wired in lib.rs.

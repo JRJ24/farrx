@@ -117,7 +117,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let conversations = ConversationsRepo::new(db);
     let runner = AgentRunner::new(RunnerDeps {
         provider: Arc::new(AnthropicProvider::new(credential_source)),
-        registry: Arc::new(ToolRegistry::with_agent_tools()),
+        registry: Arc::new(build_registry(&handle)?),
         broker: broker.clone(),
         emitter,
         settings: settings.clone(),
@@ -162,6 +162,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(setup)
         .on_window_event(|window, event| {
@@ -191,6 +192,30 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Farrx");
+}
+
+/// Desktop notifications through the Tauri notification plugin.
+struct TauriNotifier(tauri::AppHandle);
+
+impl tools::Notifier for TauriNotifier {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+        use tauri_plugin_notification::NotificationExt;
+        self.0
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|e| format!("No se pudo mostrar la notificación: {e}"))
+    }
+}
+
+/// All tools the agent may use. Unknown names never execute (registry).
+fn build_registry(handle: &tauri::AppHandle) -> Result<ToolRegistry, String> {
+    let mut registry = ToolRegistry::with_agent_tools();
+    tools::fs::register(&mut registry)?;
+    tools::system::register(&mut registry, Arc::new(TauriNotifier(handle.clone())))?;
+    Ok(registry)
 }
 
 #[cfg(test)]
