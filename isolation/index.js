@@ -1,0 +1,36 @@
+// Tauri isolation pattern hook (S10).
+// Every IPC message from the webview passes through here before reaching the Rust core.
+// Only the 16 Farrx commands and the core event listen/unlisten calls are forwarded;
+// anything else is rejected, even if a capability would allow it.
+(function () {
+  'use strict';
+
+  var ALLOWED = Object.freeze([
+    'chat_send',
+    'chat_list_conversations',
+    'chat_get_messages',
+    'chat_delete_conversation',
+    'agent_stop',
+    'confirm_respond',
+    'audit_list',
+    'egress_list',
+    'settings_get',
+    'settings_update',
+    'secrets_status',
+    'secrets_set_api_key',
+    'secrets_clear_api_key',
+    'app_shortcut_status',
+    'window_set_pinned',
+    'dialog_pick_folder',
+    'plugin:event|listen',
+    'plugin:event|unlisten',
+  ]);
+
+  window.__TAURI_ISOLATION_HOOK__ = function (payload) {
+    var cmd = payload && typeof payload.cmd === 'string' ? payload.cmd : '';
+    if (ALLOWED.indexOf(cmd) === -1) {
+      throw new Error('Comando no permitido: ' + cmd);
+    }
+    return payload;
+  };
+})();

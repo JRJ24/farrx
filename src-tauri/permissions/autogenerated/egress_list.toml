@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-egress-list"
+description = "Enables the egress_list command without any pre-configured scope."
+commands.allow = ["egress_list"]
+
+[[permission]]
+identifier = "deny-egress-list"
+description = "Denies the egress_list command without any pre-configured scope."
+commands.deny = ["egress_list"]

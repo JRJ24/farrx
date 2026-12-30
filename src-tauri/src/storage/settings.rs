@@ -1,0 +1,279 @@
+use regex::Regex;
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use serde_json::Value;
+use std::sync::OnceLock;
+
+use super::{Db, StorageError};
+use crate::types::{AllowedDomain, ModifyMode, Settings, Shortcuts, ThemeMode};
+
+const KEY: &str = "settings";
+
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
+
+/// Defaults are restrictive: nothing is allowed until the user adds it.
+pub fn default_settings() -> Settings {
+    Settings {
+        model: DEFAULT_MODEL.into(),
+        max_steps: 40,
+        max_cost_usd: 1.0,
+        modify_mode: ModifyMode::Confirm,
+        allowed_folders: vec![],
+        allowed_apps: vec![],
+        allowed_domains: vec![],
+        theme: ThemeMode::System,
+        confirm_screenshots: true,
+        shortcuts: Shortcuts {
+            toggle_window: "Control+Alt+Space".into(),
+            stop_all: "Control+Alt+X".into(),
+        },
+    }
+}
+
+fn domain_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$").expect("domain regex"))
+}
+
+fn check_len(name: &str, v: &str, min: usize, max: usize) -> Result<(), String> {
+    let n = v.chars().count();
+    if n < min || n > max {
+        return Err(format!(
+            "«{name}» debe tener entre {min} y {max} caracteres."
+        ));
+    }
+    Ok(())
+}
+
+impl Settings {
+    /// Validates with the same limits as the Electron `settingsSchema` and
+    /// returns the normalized copy (trimmed strings, lowercase domains).
+    pub fn validated(mut self) -> Result<Settings, String> {
+        self.model = self.model.trim().to_string();
+        check_len("Modelo", &self.model, 1, 100)?;
+        if !(1..=500).contains(&self.max_steps) {
+            return Err("El máximo de pasos debe estar entre 1 y 500.".into());
+        }
+        if !self.max_cost_usd.is_finite() || !(0.01..=100.0).contains(&self.max_cost_usd) {
+            return Err("El gasto máximo debe estar entre 0,01 y 100 US$.".into());
+        }
+        if self.allowed_folders.len() > 100 {
+            return Err("Demasiadas carpetas permitidas (máximo 100).".into());
+        }
+        for f in &mut self.allowed_folders {
+            *f = f.trim().to_string();
+            check_len("Carpeta permitida", f, 3, 1000)?;
+        }
+        if self.allowed_apps.len() > 200 {
+            return Err("Demasiadas aplicaciones permitidas (máximo 200).".into());
+        }
+        for a in &mut self.allowed_apps {
+            *a = a.trim().to_string();
+            check_len("Aplicación permitida", a, 1, 200)?;
+        }
+        if self.allowed_domains.len() > 200 {
+            return Err("Demasiados dominios permitidos (máximo 200).".into());
+        }
+        for d in &mut self.allowed_domains {
+            d.domain = d.domain.trim().to_lowercase();
+            check_len("Dominio", &d.domain, 1, 253)?;
+            if d.domain.starts_with('-') || !domain_re().is_match(&d.domain) {
+                return Err(format!(
+                    "Dominio inválido (ej.: mail.google.com): «{}».",
+                    d.domain
+                ));
+            }
+        }
+        self.shortcuts.toggle_window = self.shortcuts.toggle_window.trim().to_string();
+        self.shortcuts.stop_all = self.shortcuts.stop_all.trim().to_string();
+        check_len("Atajo de ventana", &self.shortcuts.toggle_window, 1, 60)?;
+        check_len("Atajo de parada", &self.shortcuts.stop_all, 1, 60)?;
+        Ok(self)
+    }
+}
+
+/// Partial update. Unknown keys are rejected.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SettingsPatch {
+    pub model: Option<String>,
+    pub max_steps: Option<i64>,
+    pub max_cost_usd: Option<f64>,
+    pub modify_mode: Option<ModifyMode>,
+    pub allowed_folders: Option<Vec<String>>,
+    pub allowed_apps: Option<Vec<String>>,
+    pub allowed_domains: Option<Vec<AllowedDomain>>,
+    pub theme: Option<ThemeMode>,
+    pub confirm_screenshots: Option<bool>,
+    pub shortcuts: Option<Shortcuts>,
+}
+
+impl SettingsPatch {
+    pub fn from_value(v: Value) -> Result<Self, String> {
+        serde_json::from_value(v).map_err(|_| {
+            "Ajustes no válidos: hay un campo desconocido o con un tipo incorrecto.".to_string()
+        })
+    }
+
+    fn apply(self, mut s: Settings) -> Settings {
+        if let Some(v) = self.model {
+            s.model = v;
+        }
+        if let Some(v) = self.max_steps {
+            s.max_steps = v;
+        }
+        if let Some(v) = self.max_cost_usd {
+            s.max_cost_usd = v;
+        }
+        if let Some(v) = self.modify_mode {
+            s.modify_mode = v;
+        }
+        if let Some(v) = self.allowed_folders {
+            s.allowed_folders = v;
+        }
+        if let Some(v) = self.allowed_apps {
+            s.allowed_apps = v;
+        }
+        if let Some(v) = self.allowed_domains {
+            s.allowed_domains = v;
+        }
+        if let Some(v) = self.theme {
+            s.theme = v;
+        }
+        if let Some(v) = self.confirm_screenshots {
+            s.confirm_screenshots = v;
+        }
+        if let Some(v) = self.shortcuts {
+            s.shortcuts = v;
+        }
+        s
+    }
+}
+
+/// Settings are stored as one validated JSON document. Invalid stored data falls back to defaults.
+#[derive(Clone)]
+pub struct SettingsRepo {
+    db: Db,
+}
+
+impl SettingsRepo {
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+
+    pub fn get(&self) -> Settings {
+        let raw: Option<String> = self
+            .db
+            .conn()
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![KEY],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some(raw) = raw else {
+            return default_settings();
+        };
+        let Ok(Value::Object(stored)) = serde_json::from_str::<Value>(&raw) else {
+            return default_settings();
+        };
+        let mut merged = serde_json::to_value(default_settings()).expect("settings serialize");
+        if let Value::Object(map) = &mut merged {
+            for (k, v) in stored {
+                map.insert(k, v);
+            }
+        }
+        serde_json::from_value::<Settings>(merged)
+            .ok()
+            .and_then(|s| s.validated().ok())
+            .unwrap_or_else(default_settings)
+    }
+
+    /// Validates the merged result before saving; an invalid patch changes nothing.
+    pub fn update(&self, patch: Value) -> Result<Settings, StorageError> {
+        let patch = SettingsPatch::from_value(patch).map_err(StorageError::Invalid)?;
+        let merged = patch
+            .apply(self.get())
+            .validated()
+            .map_err(StorageError::Invalid)?;
+        let json =
+            serde_json::to_string(&merged).map_err(|e| StorageError::Invalid(e.to_string()))?;
+        self.db.conn().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![KEY, json],
+        )?;
+        Ok(merged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::open_memory;
+    use serde_json::json;
+
+    #[test]
+    fn returns_restrictive_defaults_on_first_run() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        assert_eq!(repo.get(), default_settings());
+        assert!(repo.get().allowed_folders.is_empty());
+        assert_eq!(repo.get().modify_mode, ModifyMode::Confirm);
+    }
+
+    #[test]
+    fn persists_a_valid_patch() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        repo.update(json!({"maxSteps": 10, "allowedFolders": ["C:\\Users\\me\\Downloads"]}))
+            .unwrap();
+        assert_eq!(repo.get().max_steps, 10);
+        assert_eq!(repo.get().allowed_folders, ["C:\\Users\\me\\Downloads"]);
+    }
+
+    #[test]
+    fn rejects_an_invalid_patch_and_leaves_stored_settings_unchanged() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        repo.update(json!({"maxSteps": 10})).unwrap();
+        assert!(repo.update(json!({"maxSteps": -1})).is_err());
+        assert!(repo.update(json!({"unknownKey": true})).is_err());
+        assert!(repo
+            .update(json!({"allowedDomains": [{"domain": "not a domain", "readOnly": false}]}))
+            .is_err());
+        assert_eq!(repo.get().max_steps, 10);
+    }
+
+    #[test]
+    fn validates_limits_and_normalizes() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        assert!(repo.update(json!({"maxCostUsd": 0.0})).is_err());
+        assert!(repo.update(json!({"maxCostUsd": 101})).is_err());
+        assert!(repo.update(json!({"maxSteps": 501})).is_err());
+        assert!(repo.update(json!({"allowedFolders": ["C:"]})).is_err());
+        assert!(repo.update(json!({"model": "  "})).is_err());
+        assert!(repo
+            .update(json!({"allowedDomains": [{"domain": "-a.com", "readOnly": false}]}))
+            .is_err());
+        assert!(repo
+            .update(json!({"shortcuts": {"toggleWindow": "A", "stopAll": "B", "x": "y"}}))
+            .is_err());
+        let s = repo
+            .update(json!({"allowedDomains": [{"domain": "  Mail.Google.COM ", "readOnly": true}], "model": " m "}))
+            .unwrap();
+        assert_eq!(s.allowed_domains[0].domain, "mail.google.com");
+        assert_eq!(s.model, "m");
+        assert_eq!(repo.get(), s);
+    }
+
+    #[test]
+    fn corrupt_stored_data_falls_back_to_defaults() {
+        let db = open_memory().unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('settings', '{\"maxSteps\": 9999}')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(SettingsRepo::new(db).get(), default_settings());
+    }
+}

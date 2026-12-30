@@ -1,0 +1,25 @@
+/// Every command needs an explicit permission: the webview can call nothing else.
+const COMMANDS: &[&str] = &[
+    "chat_send",
+    "chat_list_conversations",
+    "chat_get_messages",
+    "chat_delete_conversation",
+    "agent_stop",
+    "confirm_respond",
+    "audit_list",
+    "egress_list",
+    "settings_get",
+    "settings_update",
+    "secrets_status",
+    "secrets_set_api_key",
+    "secrets_clear_api_key",
+    "app_shortcut_status",
+    "window_set_pinned",
+    "dialog_pick_folder",
+];
+
+fn main() {
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    tauri_build::try_build(attributes).expect("tauri-build failed");
+}

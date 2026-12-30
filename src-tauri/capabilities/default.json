@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permisos mínimos de la ventana principal: eventos y los 16 comandos de Farrx. Sin shell, sistema de archivos ni HTTP.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-chat-send",
+    "allow-chat-list-conversations",
+    "allow-chat-get-messages",
+    "allow-chat-delete-conversation",
+    "allow-agent-stop",
+    "allow-confirm-respond",
+    "allow-audit-list",
+    "allow-egress-list",
+    "allow-settings-get",
+    "allow-settings-update",
+    "allow-secrets-status",
+    "allow-secrets-set-api-key",
+    "allow-secrets-clear-api-key",
+    "allow-app-shortcut-status",
+    "allow-window-set-pinned",
+    "allow-dialog-pick-folder"
+  ]
+}

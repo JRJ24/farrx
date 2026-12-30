@@ -1,0 +1,19 @@
+//! Local SQLite persistence (S2, S13): settings, history, audit and egress logs.
+
+pub mod audit;
+pub mod conversations;
+pub mod db;
+pub mod settings;
+
+pub use audit::{AuditInput, AuditRepo};
+pub use conversations::ConversationsRepo;
+pub use db::{now_iso, open_database, open_memory, Db};
+pub use settings::{SettingsPatch, SettingsRepo};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StorageError {
+    #[error("Error en la base de datos local: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("{0}")]
+    Invalid(String),
+}
