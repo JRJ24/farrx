@@ -1,0 +1,11 @@
+{
+  "name": "farrx-voice",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Farrx local speech-to-text (Whisper base via onnxruntime-node). Offline: never touches the network.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "@huggingface/transformers": "^4.0.0" }
+}
