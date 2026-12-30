@@ -29,7 +29,7 @@ Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de
 - T1 [S1,S2,S10,S14] Scaffold Tauri 2 + React + TS strict + Tailwind; capabilities/CSP/isolation, tray, global shortcuts, floating window, validated commands — inline — commit: pending
 - T2 [S4-S7,S13] Rust: SQLite (rusqlite) + audit log + PolicyEngine (levels, allowlists, purchase guard, taint) + ConfirmationBroker, with permission tests (ported from the 53 TS cases) — inline — Risk: item 2 (security guard) — commit: pending
 - T3 [S1,S3,S8,S9,S11,S12] Rust: LlmProvider trait + Anthropic SSE streaming, SecretStore (DPAPI), egress log, AgentRunner (budget, 3 retries, abort), kill switch — inline — Risk: item 2 — commit: pending
-- T4 [S2,S3,S14] React screens: chat (streaming, plan, progress, confirmation dialog), actividad, permisos, configuración, rutinas (placeholder labeled Phase 4) + light/dark — inline — commit: pending
+- T4 [S2,S3,S14] React screens: chat (streaming, plan, progress, confirmation dialog), actividad, permisos, configuración, rutinas (placeholder labeled Phase 4) + light/dark — worker mya85vtt — commit: 598950e (typecheck 0, vitest 22/22, vite build 0; assess medium, not due: under_budget, pending slice from e5fc89a)
 - T5 [S15] README, full test run (cargo test + vitest), manual test guide — inline — commit: pending
 
 Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
