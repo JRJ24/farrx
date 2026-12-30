@@ -2,8 +2,8 @@
 
 Asistente personal de escritorio para **Windows 11**. Recibe instrucciones en español y las ejecuta en tu PC y en tus aplicaciones web, con permisos que **impone el código**, no el modelo.
 
-> Estado: **Fase 1 (base)** — app, chat con Claude, permisos, registro de acciones y botón de parada.
-> En esta fase el agente **todavía no tiene herramientas sobre el PC ni la web**: solo puede planificar, informar progreso y preguntarte. Archivos, apps y comandos llegan en la Fase 2; navegador y apps web en la Fase 3.
+> Estado: **Fase 2 (archivos, aplicaciones y comandos)** — hecha, pendiente de tu aprobación. Incluye lo de la Fase 1 (app, chat con Claude, permisos, registro de acciones y botón de parada).
+> El agente ya puede buscar, leer, crear, mover y renombrar archivos, abrir y cerrar apps, ejecutar comandos, usar el portapapeles y mostrar notificaciones. **Todavía no tiene navegador ni apps web** (Fase 3) y lo dice con honestidad si se lo pides.
 
 ## Arquitectura
 
@@ -69,11 +69,37 @@ Quien lo reciba solo ejecuta el `.exe`. Sin certificado de firma, Windows SmartS
 3. **Permisos**: agregá las carpetas, apps y dominios que Farrx puede usar. Por defecto **no hay nada permitido**.
 4. Escribí una instrucción en el chat.
 
+## Herramientas del PC (Fase 2)
+
+| Herramienta | Nivel | Qué hace |
+|---|---|---|
+| `fs_list`, `fs_search`, `fs_stat` | Lectura | Listar, buscar y consultar archivos en carpetas permitidas |
+| `fs_read` | Lectura | Lee texto; el contenido llega marcado como datos no confiables |
+| `fs_create_folder`, `fs_write_new` | Modificar | Crear carpetas y archivos nuevos (nunca sobrescribe) |
+| `fs_move`, `fs_rename` | Modificar | Mover y renombrar |
+| `fs_move_batch` | Modificar | Mueve un lote de archivos con **una sola confirmación** (lista cada movimiento) |
+| `fs_overwrite` | Peligroso | Sobrescribir un archivo existente (solo si lo pides) |
+| `fs_delete` | Peligroso | Borrar: va a la **Papelera de reciclaje**, no se elimina para siempre |
+| `apps_list_running` | Lectura | Apps en ejecución (resultado = datos no confiables) |
+| `apps_open`, `apps_close` | Modificar | Abrir y cerrar apps de la lista permitida |
+| `shell_run` | Peligroso | Comando de PowerShell en una carpeta permitida |
+| `clipboard_read` | Peligroso | Leer el portapapeles: **siempre** pide confirmación |
+| `clipboard_write`, `notify` | Modificar | Escribir en el portapapeles y mostrar un aviso |
+
+Reglas de `shell_run`: siempre pide confirmación; el directorio de trabajo debe estar en una carpeta permitida; se bloquean comandos destructivos, de pago o de descarga y ejecución; tiene un tiempo máximo (60 s por defecto) y su salida se recorta a 20 KB; *Detener* mata el proceso y todos sus hijos.
+
+### Probar «Organiza mi carpeta Descargas por tipo de archivo»
+
+1. **Permisos → Carpetas permitidas → Añadir carpeta…** y elige tu carpeta Descargas (`C:\Users\<usuario>\Downloads`).
+2. En el chat escribe: `Organiza mi carpeta Descargas por tipo de archivo`.
+3. Farrx lista la carpeta, muestra el plan y pide **una** confirmación con todos los movimientos (origen → destino).
+4. Al aprobar, mueve los archivos a subcarpetas, comprueba el resultado y te informa. Si rechazas, no se mueve nada.
+
 ## Seguridad
 
 | Nivel | Ejemplos | Qué pasa |
 |---|---|---|
-| Lectura | leer, listar, buscar | Automático **solo** dentro de carpetas/dominios permitidos |
+| Lectura | leer, listar, buscar, listar apps | Automático **solo** dentro de carpetas/dominios permitidos |
 | Modificar | crear, mover, renombrar | Según tu configuración (por defecto: confirmar). Si la tarea leyó contenido externo, siempre confirma |
 | Peligroso | borrar, enviar, publicar, instalar, ejecutar comandos | **Siempre** pide confirmación |
 | Bloqueado | compras, pagos, banca | Nunca se ejecuta, aunque el dominio esté permitido |
@@ -104,7 +130,7 @@ Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 
 | Función | Fase |
 |---|---|
-| Archivos, apps, comandos, portapapeles, notificaciones | 2 |
+| Archivos, apps, comandos, portapapeles, notificaciones | 2 — hecha, pendiente de tu aprobación |
 | Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API | 3 |
 | Rutinas programadas, memoria editable, voz | 4 |
 | Control visual (UI Automation, capturas, ratón/teclado), instalador firmado, actualizaciones | 5 |

@@ -10,6 +10,31 @@ interface Props {
   onAnswered: (id: string, approved: boolean) => void;
 }
 
+interface Move {
+  from: string;
+  to: string;
+}
+
+/** Extracts the list of moves from fs_move_batch details; null when the details have another shape. */
+function parseMoves(details: string): Move[] | null {
+  try {
+    const v: unknown = JSON.parse(details);
+    if (typeof v !== 'object' || v === null) return null;
+    const moves = (v as { moves?: unknown }).moves;
+    if (!Array.isArray(moves) || moves.length === 0) return null;
+    const out: Move[] = [];
+    for (const m of moves) {
+      if (typeof m !== 'object' || m === null) return null;
+      const { from, to } = m as { from?: unknown; to?: unknown };
+      if (typeof from !== 'string' || typeof to !== 'string') return null;
+      out.push({ from, to });
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 export function ConfirmDialog({ request, onAnswered }: Props) {
   const rejectRef = useRef<HTMLButtonElement>(null);
   const approveRef = useRef<HTMLButtonElement>(null);
@@ -49,6 +74,8 @@ export function ConfirmDialog({ request, onAnswered }: Props) {
     }
   }
 
+  const moves = parseMoves(request.details);
+
   const rows: [string, string][] = [
     ['Herramienta', request.tool],
     ['Acción', request.action],
@@ -79,10 +106,35 @@ export function ConfirmDialog({ request, onAnswered }: Props) {
               </div>
             ))}
           </dl>
-          <p className="mt-2 mb-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">Detalles</p>
-          <pre className="max-h-48 overflow-auto rounded bg-zinc-100 p-2 font-mono text-xs break-all whitespace-pre-wrap dark:bg-zinc-950">
-            {request.details}
-          </pre>
+          {moves && (
+            <>
+              <p className="mt-2 mb-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                Movimientos ({moves.length})
+              </p>
+              <ul className="max-h-48 space-y-1 overflow-auto rounded bg-zinc-100 p-2 text-xs dark:bg-zinc-950" aria-label="Movimientos">
+                {moves.map((m, i) => (
+                  <li key={i} className="break-all">
+                    {m.from} → {m.to}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {moves ? (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs font-medium text-zinc-500 dark:text-zinc-400">Detalles (texto original)</summary>
+              <pre className="mt-1 max-h-48 overflow-auto rounded bg-zinc-100 p-2 font-mono text-xs break-all whitespace-pre-wrap dark:bg-zinc-950">
+                {request.details}
+              </pre>
+            </details>
+          ) : (
+            <>
+              <p className="mt-2 mb-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">Detalles</p>
+              <pre className="max-h-48 overflow-auto rounded bg-zinc-100 p-2 font-mono text-xs break-all whitespace-pre-wrap dark:bg-zinc-950">
+                {request.details}
+              </pre>
+            </>
+          )}
         </div>
         {error && (
           <div className="mt-2">

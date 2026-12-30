@@ -108,6 +108,10 @@ export function PermissionsPage({ settings, onSettings }: Props) {
       </ul>
 
       <Section title="Carpetas permitidas">
+        <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-400">
+          Para probar «Organiza mi carpeta Descargas por tipo de archivo», añade tu carpeta Descargas
+          (C:\Users\&lt;usuario&gt;\Downloads).
+        </p>
         <RemovableList items={folders} label="carpeta" onRemove={(i) => setFolders(folders.filter((_, j) => j !== i))} />
         <button type="button" className={`${btnSecondary} mt-2`} onClick={() => void addFolder()}>
           Añadir carpeta…
@@ -115,6 +119,9 @@ export function PermissionsPage({ settings, onSettings }: Props) {
       </Section>
 
       <Section title="Aplicaciones permitidas">
+        <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-400">
+          Cada entrada puede ser el nombre del ejecutable (notepad.exe), una ruta completa o un nombre común (Bloc de notas).
+        </p>
         <RemovableList items={apps} label="aplicación" onRemove={(i) => setApps(apps.filter((_, j) => j !== i))} />
         <div className="mt-2 flex gap-2">
           <label className="sr-only" htmlFor="app-input">Nombre de la aplicación</label>
