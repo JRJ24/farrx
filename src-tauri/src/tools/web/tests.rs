@@ -587,3 +587,122 @@ async fn wait_user_pauses_the_task() {
         "Inicia sesión y escribe «continúa»."
     );
 }
+
+const WA: &str = "https://web.whatsapp.com/";
+
+fn nav(r: &str) -> Step {
+    tool_step("web_navigate", json!({"ref": r}))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn navigate_accepts_every_navigation_class_without_confirmation() {
+    // link, listitem, button in a list row, tab, row, gridcell, option, treeitem
+    let refs = ["e3", "e4", "e5", "e8", "e9", "e10", "e11", "e12"];
+    let mut steps = vec![open(WA)];
+    steps.extend(refs.iter().map(|e| nav(e)));
+    steps.push(text_step("fin"));
+    let r = Rig::new(steps, "confirm", &[]);
+    let (status, _) = r.h.run("abre chats").await;
+    assert_eq!(status, TaskStatus::Completed);
+    let res = r.results();
+    for (i, e) in refs.iter().enumerate() {
+        assert!(res[i + 1].contains("Clic hecho"), "{e}: {}", res[i + 1]);
+    }
+    assert_eq!(
+        r.calls().iter().filter(|c| *c == "click").count(),
+        refs.len()
+    );
+    assert!(r
+        .h
+        .emitter
+        .events()
+        .iter()
+        .all(|e| !matches!(e, crate::types::AgentEvent::ConfirmRequest { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn navigate_refuses_everything_that_is_not_navigation() {
+    // button outside a row, action word, editable, form member, submit,
+    // action word in a link, listitem editable, "Responder", benign word prefix "Marketing" is ok
+    let refused = ["e2", "e6", "e1", "e13", "e14", "e15", "e17", "e7"];
+    let mut steps = vec![open(WA)];
+    // A good call between refusals: three failures in a row would stop the task (S3).
+    for e in refused {
+        steps.push(nav(e));
+        steps.push(nav("e3"));
+    }
+    steps.push(nav("e19"));
+    steps.push(text_step("fin"));
+    let r = Rig::new(steps, "auto", &[]);
+    let (status, _) = r.h.run("abre").await;
+    assert_eq!(status, TaskStatus::Completed);
+    let res = r.results();
+    for (i, e) in refused.iter().enumerate() {
+        assert!(
+            res[2 * i + 1].contains("web_click") && res[2 * i + 1].contains("web_submit"),
+            "{e}: {}",
+            res[2 * i + 1]
+        );
+    }
+    let last = &res[2 * refused.len() + 1];
+    assert!(
+        last.contains("Clic hecho"),
+        "Marketing is plain navigation: {last}"
+    );
+    assert_eq!(
+        r.calls().iter().filter(|c| *c == "click").count(),
+        refused.len() + 1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn navigate_still_applies_allowlist_and_purchase_guard() {
+    let r = Rig::new(
+        vec![open(WA), nav("e16"), nav("e18"), text_step("fin")],
+        "auto",
+        &[],
+    );
+    let _ = r.h.run("abre").await;
+    let res = r.results();
+    assert!(
+        res[1].contains("no está en tu lista permitida"),
+        "{}",
+        res[1]
+    );
+    assert!(res[2].contains("están bloqueados"), "{}", res[2]);
+    assert!(!r.calls().iter().any(|c| c == "click"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whatsapp_read_only_allows_navigate_but_denies_click_and_fill() {
+    let r = Rig::new(
+        vec![
+            open(WA),
+            nav("e3"),
+            tool_step("web_click", json!({"ref": "e1"})),
+            tool_step("web_fill", json!({"ref": "e1", "text": "hola"})),
+            text_step("fin"),
+        ],
+        "auto",
+        &[],
+    );
+    let (status, _) = r.h.run("whatsapp").await;
+    assert_eq!(status, TaskStatus::Completed);
+    let res = r.results();
+    assert!(res[1].contains("Clic hecho"), "{}", res[1]);
+    assert!(res[2].contains("solo lectura"), "{}", res[2]);
+    assert!(res[3].contains("solo lectura"), "{}", res[3]);
+    assert_eq!(r.calls().iter().filter(|c| *c == "click").count(), 1);
+    assert!(!r.calls().iter().any(|c| c == "fill"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn navigate_is_a_read_level_web_tool() {
+    let r = Rig::new(vec![], "auto", &[]);
+    let tools = all(r.bridge.clone());
+    let t = tools.iter().find(|t| t.name() == "web_navigate").unwrap();
+    assert_eq!(t.level(), RiskLevel::Read);
+    assert_eq!(t.category(), ToolCategory::Web);
+    assert!(!t.untrusted_output());
+    assert!(t.prepare(&json!({"ref": "e1; x"})).is_err());
+}

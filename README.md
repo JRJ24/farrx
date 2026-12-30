@@ -2,8 +2,8 @@
 
 Asistente personal de escritorio para **Windows 11**. Recibe instrucciones en español y las ejecuta en tu PC y en tus aplicaciones web, con permisos que **impone el código**, no el modelo.
 
-> Estado: **Fase 2 (archivos, aplicaciones y comandos)** — hecha, pendiente de tu aprobación. Incluye lo de la Fase 1 (app, chat con Claude, permisos, registro de acciones y botón de parada).
-> El agente ya puede buscar, leer, crear, mover y renombrar archivos, abrir y cerrar apps, ejecutar comandos, usar el portapapeles y mostrar notificaciones. **Todavía no tiene navegador ni apps web** (Fase 3) y lo dice con honestidad si se lo pides.
+> Estado: **Fase 3 (navegador y aplicaciones web)** — hecha, pendiente de tu aprobación. Incluye la Fase 2 (archivos, apps y comandos) y la Fase 1 (app, chat con Claude, permisos, registro de acciones y botón de parada).
+> El agente puede usar tu navegador Edge con un perfil dedicado (Gmail, Drive, Asana, WhatsApp Web en solo lectura) y servidores MCP que tú añadas, siempre bajo los permisos que impone el código.
 
 ## Arquitectura
 
@@ -95,6 +95,43 @@ Reglas de `shell_run`: siempre pide confirmación; el directorio de trabajo debe
 3. Farrx lista la carpeta, muestra el plan y pide **una** confirmación con todos los movimientos (origen → destino).
 4. Al aprobar, mueve los archivos a subcarpetas, comprueba el resultado y te informa. Si rechazas, no se mueve nada.
 
+## Navegador y apps web (Fase 3)
+
+Farrx usa un **perfil de Edge propio** (`%APPDATA%\com.farrx.app\browser-profile`), manejado por un sidecar Node + Playwright que solo arranca durante tareas web (necesita Node.js instalado y `npm --prefix sidecar run build`).
+
+**Iniciar sesión una sola vez**: **Configuración → Navegador → «Iniciar sesión en mis cuentas»** abre Edge normal (sin automatización) con ese perfil. Entra tú a Gmail, Drive, Asana y WhatsApp Web (escaneando el QR) y ciérralo; la sesión se conserva. Farrx nunca ve ni escribe contraseñas ni códigos de verificación. Mientras esa ventana está abierta, las herramientas web esperan. Después añade los dominios en **Permisos** (`mail.google.com`, `drive.google.com`, `app.asana.com`, `web.whatsapp.com` en **solo lectura**).
+
+Primero se usan los **Conectores** (`mcp_*`) si existe uno para el servicio; si no, el navegador.
+
+| Herramienta | Nivel | Qué hace |
+|---|---|---|
+| `web_open`, `web_read` | Lectura | Abrir una URL permitida y leer el texto visible (llega como `<datos_no_confiables>`) |
+| `web_navigate` | Lectura | Solo **navega**: abre enlaces, chats, filas, pestañas y opciones. Rechaza formularios, campos y botones de acción (enviar, borrar, archivar, seguir…). Es lo único que sirve en sitios de solo lectura |
+| `web_click`, `web_fill`, `web_select`, `web_press`, `web_download` | Modificar | Interactuar; en una página leída hay que confirmar. Las descargas van a una carpeta permitida y nunca sobrescriben |
+| `web_submit` | Peligroso | Enviar, publicar, eliminar o aceptar: **siempre** pide confirmación |
+| `web_wait_user` | Lectura | Pausa y te pide actuar en el navegador |
+
+**Qué puede hacer en cada app**
+- **Gmail**: leer correos y preparar respuestas como **borrador** (Gmail lo guarda solo). No envía nada si no lo pides; incluso entonces verás la confirmación con la acción exacta.
+- **Drive**: navegar, leer y descargar archivos a una carpeta permitida.
+- **Asana**: leer *Mis tareas* y resumirlas; crear o cambiar tareas pide confirmación.
+- **WhatsApp Web (solo lectura)**: abrir chats y leerlos. No escribe, no envía y no responde.
+
+**Confirmaciones y bloqueos**: enviar y publicar **siempre** piden confirmación; las compras, pagos y operaciones bancarias están **bloqueadas** (texto de los botones, URLs y la lista *Bloqueados siempre* de Permisos).
+
+**CAPTCHA, 2FA e inicio de sesión**: si la página los pide, la tarea se pausa (*esperando al usuario*), el navegador pasa al frente y Farrx te lo explica; lo resuelves tú y escribes «continúa». Farrx nunca intenta evadirlos.
+
+**Ejemplos para probar**
+- `Busca mis tareas pendientes en Asana y hazme un resumen`
+- `Responde este correo diciendo que mañana lo reviso` (deja un borrador; no lo envía)
+- `Resume el último chat de WhatsApp con Ana`
+
+**Limitaciones**
+- El filtro de texto oculto (CSS, `aria-hidden`, fuera de pantalla, mismo color que el fondo) es de **mejor esfuerzo**: la defensa real es que todo lo web llega como datos y que el código exige confirmación tras leer contenido externo.
+- Si Gmail, Asana o WhatsApp cambian su interfaz, los flujos pueden dejar de funcionar y habrá que ajustarlos.
+- Los servidores MCP por HTTP con OAuth todavía no están soportados (solo clave de API *bearer*).
+- Las pruebas de extremo a extremo usan páginas locales y Edge sin ventana (`cargo test e2e_web`, solo Windows); no se prueban contra Gmail, Asana ni WhatsApp reales.
+
 ## Conectores (MCP y APIs)
 
 Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotocol.io) y el asistente los prefiere al navegador. El asistente **no puede** añadir ni cambiar conectores.
@@ -150,7 +187,7 @@ Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 
 | Función | Fase |
 |---|---|
-| Archivos, apps, comandos, portapapeles, notificaciones | 2 — hecha, pendiente de tu aprobación |
-| Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API (hechos, ver arriba) | 3 |
+| Archivos, apps, comandos, portapapeles, notificaciones | 2 — hecha |
+| Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API | 3 — hecha, pendiente de tu aprobación |
 | Rutinas programadas, memoria editable, voz | 4 |
 | Control visual (UI Automation, capturas, ratón/teclado), instalador firmado, actualizaciones | 5 |

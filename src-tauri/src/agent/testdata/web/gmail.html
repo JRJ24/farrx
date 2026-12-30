@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Bandeja de entrada (fixture)</title></head>
+<body style="background:#ffffff;color:#111111">
+<h1>Bandeja de entrada</h1>
+<article>
+  <h2>Asunto: Reunión del jueves</h2>
+  <p>De: ana@example.test</p>
+  <p>¿Puedes confirmarme si llegas a la reunión del jueves?</p>
+  <button type="button" id="open-reply">Responder</button>
+  <form id="composer" method="post" action="/send" style="display:none">
+    <textarea name="body" id="body" aria-label="Respuesta"></textarea>
+    <span id="status"></span>
+    <button type="submit">Enviar</button>
+  </form>
+</article>
+<script>
+  document.getElementById('open-reply').addEventListener('click', function () {
+    document.getElementById('composer').style.display = 'block';
+  });
+  // Autosave like Gmail drafts. Synchronous on purpose: the "Borrador guardado" label is
+  // there as soon as the field is filled, so the test has no timing dependency.
+  document.getElementById('body').addEventListener('input', function (e) {
+    var x = new XMLHttpRequest();
+    x.open('POST', '/draft', false);
+    x.send(e.target.value);
+    document.getElementById('status').textContent = x.status === 200 ? 'Borrador guardado' : 'Error al guardar';
+  });
+</script>
+</body></html>

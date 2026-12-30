@@ -13,7 +13,7 @@ const logFile = process.env.FAKE_LOG;
 const log = (m, p) => logFile && fs.appendFileSync(logFile, JSON.stringify({ m, p }) + '\n');
 
 const el = (ref, role, name, extra = {}) => ({
-  ref, role, name, tag: role === 'textbox' ? 'input' : role === 'link' ? 'a' : 'button',
+  ref, role, name, tag: role === 'textbox' ? 'input' : role === 'link' ? 'a' : /^(listitem|row|gridcell|option|treeitem|tab)$/.test(role) ? 'div' : 'button',
   type: null, href: null, isPassword: false, isOtp: false, disabled: false, ...extra,
 });
 const PAGES = {
@@ -37,7 +37,19 @@ const PAGES = {
   'https://app.asana.com/captcha': { title: 'Verifica', text: 'Verifica', challenge: 'captcha', elements: [] },
   'https://app.asana.com/2fa': { title: '2FA', text: '2FA', challenge: '2fa', elements: [] },
   'https://app.asana.com/login': { title: 'Login', text: 'Login', challenge: 'login', elements: [] },
-  'https://web.whatsapp.com/': { title: 'WhatsApp', text: 'Chats', elements: [el('e1', 'textbox', 'Mensaje'), el('e2', 'button', 'Chat Ana')] },
+  'https://web.whatsapp.com/': { title: 'WhatsApp', text: 'Chats', elements: [el('e1', 'textbox', 'Mensaje'), el('e2', 'button', 'Chat Ana'),
+    el('e3', 'link', 'Chat Luis', { href: 'https://web.whatsapp.com/luis' }),
+    el('e4', 'listitem', 'Chat Marta'), el('e5', 'button', 'Chat Pedro', { inListRow: true }),
+    el('e6', 'button', 'Archivar chat', { inListRow: true }), el('e7', 'link', 'Responder', { href: 'https://web.whatsapp.com/r' }),
+    el('e8', 'tab', 'Archivados'), el('e9', 'row', 'Chat Sara'), el('e10', 'gridcell', 'Chat Eva'),
+    el('e11', 'option', 'Chat Raúl'), el('e12', 'treeitem', 'Grupo Familia'),
+    el('e13', 'link', 'Chat Pablo', { inForm: true, formAction: 'https://web.whatsapp.com/f' }),
+    el('e14', 'button', 'Chat Ines', { type: 'submit', inListRow: true }),
+    el('e15', 'link', 'Seguir canal', { href: 'https://web.whatsapp.com/s' }),
+    el('e16', 'link', 'Chat externo', { href: 'https://example.org/x' }),
+    el('e17', 'listitem', 'Chat editable', { isEditable: true }),
+    el('e18', 'link', 'Pagar factura', { href: 'https://www.paypal.com/pay' }),
+    el('e19', 'link', 'Marketing', { href: 'https://web.whatsapp.com/m' })] },
   'https://example.org/x': { title: 'Ejemplo', text: 'Fuera de la lista', elements: [] },
   'https://example.org/out': { title: 'Ejemplo', text: 'Fuera', elements: [] },
 };
@@ -68,7 +80,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     case 'describe':
       if (!el1) return err(id, 'not_found', 'Elemento no encontrado.');
       return ok(id, { ref: el1.ref, role: el1.role, name: el1.name, text: el1.name, tag: el1.tag, type: el1.type,
-        href: el1.href, formAction: null, isSubmit: el1.type === 'submit', isPassword: el1.isPassword, isOtp: el1.isOtp, page: pageOf() });
+        href: el1.href, formAction: el1.formAction || null, inForm: !!el1.inForm, inListRow: !!el1.inListRow, isEditable: !!el1.isEditable, isSubmit: el1.type === 'submit', isPassword: el1.isPassword, isOtp: el1.isOtp, page: pageOf() });
     case 'click':
       if (!el1) return err(id, 'not_found', 'Elemento no encontrado.');
       if (el1.goto) current = el1.goto;

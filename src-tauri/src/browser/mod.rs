@@ -96,6 +96,8 @@ pub struct BridgeConfig {
     pub env: Vec<(String, String)>,
     /// Overrides the `msedge.exe` lookup (tests).
     pub edge_path: Option<PathBuf>,
+    /// Runs Edge without a window (`--headless`; tests only, the app shows the browser).
+    pub headless: bool,
 }
 
 impl BridgeConfig {
@@ -112,6 +114,7 @@ impl BridgeConfig {
             idle_timeout: Duration::from_secs(300),
             env: vec![],
             edge_path: None,
+            headless: false,
         }
     }
 
@@ -418,8 +421,11 @@ impl BrowserBridge {
             .arg("--profile")
             .arg(&self.config.profile_dir)
             .arg("--downloads")
-            .arg(&self.config.downloads_dir)
-            .envs(self.config.env.iter().map(|(k, v)| (k, v)))
+            .arg(&self.config.downloads_dir);
+        if self.config.headless {
+            cmd.arg("--headless");
+        }
+        cmd.envs(self.config.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
