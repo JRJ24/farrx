@@ -26,11 +26,11 @@ Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 
 
 Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de parada.
 
-- T1 [S1,S2,S10,S14] Scaffold Tauri 2 + React + TS strict + Tailwind; capabilities/CSP/isolation, tray, global shortcuts, floating window, validated commands — inline — commit: pending
-- T2 [S4-S7,S13] Rust: SQLite (rusqlite) + audit log + PolicyEngine (levels, allowlists, purchase guard, taint) + ConfirmationBroker, with permission tests (ported from the 53 TS cases) — inline — Risk: item 2 (security guard) — commit: pending
-- T3 [S1,S3,S8,S9,S11,S12] Rust: LlmProvider trait + Anthropic SSE streaming, SecretStore (DPAPI), egress log, AgentRunner (budget, 3 retries, abort), kill switch — inline — Risk: item 2 — commit: pending
+- T1 [S1,S2,S10,S14] Scaffold Tauri 2 + React + TS strict + Tailwind; capabilities/CSP/isolation, tray, global shortcuts, floating window, validated commands — workers — commit: cbfda67
+- T2 [S4-S7,S13] Rust: SQLite (rusqlite) + audit log + PolicyEngine (levels, allowlists, purchase guard, taint) + ConfirmationBroker, with permission tests (ported from the 53 TS cases) — workers — Risk: item 2 (security guard) — commit: cbfda67 + fix e22932b
+- T3 [S1,S3,S8,S9,S11,S12] Rust: LlmProvider trait + Anthropic SSE streaming, SecretStore (DPAPI), egress log, AgentRunner (budget, 3 retries, abort), kill switch — workers — Risk: item 2 — commit: cbfda67 + fix e22932b
 - T4 [S2,S3,S14] React screens: chat (streaming, plan, progress, confirmation dialog), actividad, permisos, configuración, rutinas (placeholder labeled Phase 4) + light/dark — worker mya85vtt — commit: 598950e (typecheck 0, vitest 22/22, vite build 0; assess medium, not due: under_budget, pending slice from e5fc89a)
-- T5 [S15] README, full test run (cargo test + vitest), manual test guide — inline — commit: pending
+- T5 [S15] README, full test run (cargo test + vitest), manual test guide — inline — commit: e7fcb62 (guide delivered in chat)
 
 Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
 
@@ -96,3 +96,4 @@ Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400
 - L3 Decisions: repo at C:\Users\rjstu\projects\farrx (approved); default model claude-sonnet-5-6 (configurable); Edge channel persistent profile for Playwright; Connectors layer (user-added MCP/API) + Windows UI Automation before pixel control; default limits 40 steps / US$1 per task; "modify" defaults to confirm.
 - L4 (user, verbatim): "y porque Electron y no una tecnologia mas agil?" -> chose "Cambiar a Tauri 2"; then "Instalalo vos con winget" (MSVC Build Tools) and "Núcleo Rust + sidecar Playwright a demanda". Electron scaffold (uncommitted) is replaced; TS policy tests (53 green) are the reference for the Rust port. Build Tools 2026 (newest in winget) installed instead of 2022.
 - L5 Evidence: Windows has Rust 1.96, WebView2 159, Node 24.18; Tauri 2.13.1, rusqlite 0.44, keyring 4.2, rmcp 3.17, reqwest 0.13 (crates.io / npm, checked).
+- L6 Evidence (Phase 1 close): cargo fmt --check 0, clippy -D warnings 0, cargo test 131/131, npm typecheck 0, vitest 22/22, debug app build ok (worker). Native RDD review unavailable: START failed "candidate-owner-parent-chmod-ineffective" (repo on /mnt/c DrvFs without POSIX metadata); no lineage created. Independent gentle-ai-verify (static, no probes): S3,S4,S6-S11,S13 met; S5 BLOCKER (unlisted bank host "mybank.example"), S12 gap (tool ignoring cancellation), S13 gap (best-effort audit). Fixed test-first in e22932b (RED 3 failing -> GREEN). Residual: purchase guard is heuristic; 8.3 short-name aliases must be resolved by Phase 2 fs tools (realpath) before policy.
