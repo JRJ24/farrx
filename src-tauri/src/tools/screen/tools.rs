@@ -362,15 +362,23 @@ impl Tool for Keys {
                 let hwnd = hwnd_of(&win);
                 input::focus_window(hwnd)?;
                 // S9: never type into a password field, nor into a control of another process.
-                let pid = uia::focused_pid()?;
-                if !entry_matches_exe(&app, &winapi::image_path(pid)) {
-                    return Err("El foco no está en un control de la app permitida; no se escribió nada.".into());
+                // Re-checked before EVERY character: focus can move mid-typing.
+                let normalized = text.replace("\r\n", "\n");
+                let total = input::units(&normalized).len();
+                let mut typed = 0usize;
+                for ch in normalized.chars() {
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    let pid = uia::focused_pid()?;
+                    if !entry_matches_exe(&app, &winapi::image_path(pid)) {
+                        return Err(format!("El foco salió de la app permitida; se detuvo tras escribir {typed} de {total} caracteres."));
+                    }
+                    if uia::focused_is_password()? {
+                        return Err(format!("{} Se detuvo tras escribir {typed} de {total} caracteres.", crate::tools::ui::PASSWORD_REFUSAL));
+                    }
+                    typed += input::type_text(hwnd, &ch.to_string(), &cancel)?;
                 }
-                if uia::focused_is_password()? {
-                    return Err(crate::tools::ui::PASSWORD_REFUSAL.into());
-                }
-                let typed = input::type_text(hwnd, &text, &cancel)?;
-                let total = input::units(&text).len();
                 if typed < total {
                     Err(format!("Detenido por el usuario tras escribir {typed} de {total} caracteres."))
                 } else {
