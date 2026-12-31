@@ -1,270 +1,358 @@
 # Farrx
 
-Asistente personal de escritorio para **Windows 11**. Recibe instrucciones en español y las ejecuta en tu PC y en tus aplicaciones web, con permisos que **impone el código**, no el modelo.
+Asistente personal de escritorio para **Windows**. Le escribes (o le dictas) una instrucción en español y la ejecuta en tu PC y en tus aplicaciones web: archivos, apps, comandos, Gmail, Drive, Asana, WhatsApp Web (solo lectura) y más.
 
-> Estado: **Fase 3 (navegador y aplicaciones web)** — hecha, pendiente de tu aprobación. Incluye la Fase 2 (archivos, apps y comandos) y la Fase 1 (app, chat con Claude, permisos, registro de acciones y botón de parada).
-> El agente puede usar tu navegador Edge con un perfil dedicado (Gmail, Drive, Asana, WhatsApp Web en solo lectura) y servidores MCP que tú añadas, siempre bajo los permisos que impone el código.
+> **Seguridad primero.** Los permisos y las confirmaciones **los impone el código**, no solo el modelo de IA: Farrx no ejecuta borrar, enviar, publicar, instalar ni comandos sin que pulses *Aprobar*, y las compras, pagos y banca están bloqueados. Aun así, la IA **puede equivocarse**: lee siempre la acción exacta que te muestra cada confirmación.
 
-## Arquitectura
+## Contenido
 
-```
-React + TypeScript + Tailwind (WebView2, sin acceso al sistema)
-        │  invoke() restringido por capabilities de Tauri + CSP + isolation pattern
-Núcleo Rust (src-tauri)
-  ├─ PolicyEngine + ConfirmationBroker   ← decide qué se ejecuta
-  ├─ AgentRunner + LlmProvider (Claude por HTTPS con streaming)
-  ├─ SQLite local · claves cifradas con DPAPI · registro de acciones y de datos enviados
-  └─ bandeja, atajos globales, parada inmediata
-Sidecar Node + Playwright (Fase 3, solo durante tareas web)
-```
+[Requisitos](#requisitos) · [Instalación](#instalación) · [Primera configuración](#primera-configuración) · [Qué puede hacer](#qué-puede-hacer) · [Qué NO puede hacer](#qué-no-puede-hacer) · [Seguridad y privacidad](#seguridad-y-privacidad) · [Uso diario](#uso-diario) · [Actualizaciones](#actualizaciones) · [Desinstalar](#desinstalar) · [Solución de problemas](#solución-de-problemas) · [Limitaciones conocidas](#limitaciones-conocidas) · [Para desarrolladores](#para-desarrolladores)
 
-| Carpeta | Contenido |
+---
+
+## Requisitos
+
+| Necesitas | Detalle |
 |---|---|
-| `src/` | Interfaz React (pantallas, estado del chat, cliente de comandos) |
-| `src/shared/` | Contrato UI ↔ núcleo: comandos (`commands.ts`) y tipos (`types.ts`) |
-| `src-tauri/` | Núcleo Rust: agente, permisos, almacenamiento, seguridad |
-| `isolation/` | Script del *isolation pattern*: solo deja pasar los comandos del contrato |
-| `tests/` | Pruebas de la interfaz (Vitest). Las del núcleo están en `src-tauri` (`cargo test`) |
-| `odd/tasks/farrx.md` | Especificación y seguimiento por fases |
+| Sistema | **Windows 11 de 64 bits** (para el que está diseñado). Windows 10 de 64 bits no se ha probado. No hay versión para macOS ni Linux |
+| Navegador | **Microsoft Edge** instalado (Farrx lo usa, con un perfil propio, para Gmail, Drive, Asana y WhatsApp) y **WebView2** (viene con Windows 11) |
+| Internet | Para hablar con la IA (API de Anthropic). Sin internet no hay respuestas |
+| Espacio en disco | ≈ 218 MB instalado, +≈ 76 MB si descargas el modelo de voz |
+| Memoria | No hay mínimo medido; en reposo Farrx usa ≈ 31 MB. El dictado por voz consume más mientras transcribe |
+| Clave de API de Anthropic **con crédito** | Ver abajo |
 
-## Requisitos (para compilar)
+No necesitas instalar Node, Rust ni nada más: el instalador trae todo.
 
-- Windows 11
-- [Node.js](https://nodejs.org) 22.12 o superior
-- [Rust](https://rustup.rs) (toolchain `stable-x86_64-pc-windows-msvc`)
-- Microsoft C++ Build Tools con **"Desarrollo para el escritorio con C++"**:
-  `winget install --id Microsoft.VisualStudio.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
-- WebView2 Runtime (ya viene con Windows 11)
+### La clave de API de Anthropic
 
-## Instalación y uso en desarrollo
+Farrx usa la **API de Anthropic**, que se paga por uso y es **distinta de tu plan de claude.ai**: una suscripción de claude.ai (Pro, Max…) **no sirve** como clave.
 
-```powershell
-git clone <repo> farrx
-cd farrx
-npm install
-npm run app:dev        # abre Farrx con recarga en caliente
-```
+1. Entra en la [Consola de Anthropic](https://console.anthropic.com) y crea una cuenta/organización.
+2. Asegúrate de que la organización tiene **crédito**:
+   - Los planes **Max, Ultra y Team** incluyen créditos de API cuando enlazas tu organización de la Consola. Comprueba el saldo en la Consola.
+   - Con un plan **Pro o Free** tienes que **comprar crédito prepago** en la Consola (*Billing*).
+3. Crea una clave en *API keys*. **Cada persona usa su propia clave personal. No compartas tu clave** con nadie ni la pegues fuera de Farrx.
 
-Pruebas:
+Sin crédito, la IA responde con el error `credit balance is too low` (ver [Solución de problemas](#solución-de-problemas)).
 
-```powershell
-npm run typecheck      # TypeScript estricto
-npm test               # pruebas de la interfaz (Vitest)
-npm run test:rust      # pruebas del núcleo: permisos, almacenamiento, agente
-npm run test:all       # todo lo anterior
-```
+---
 
-Instalador para compartir (la Fase 5 lo completa con firma y actualizaciones):
+## Instalación
 
-```powershell
-npm run app:build      # genera src-tauri\target\release\bundle\nsis\Farrx_x.y.z_x64-setup.exe
-```
+1. Descarga **`Farrx_0.1.0_x64-setup.exe`** (≈ 58 MB) desde <https://github.com/JRJ24/farrx/releases/latest>. En esa página también hay un `.sig` y un `latest.json`: son para las actualizaciones, no los necesitas.
+2. Ejecuta el `.exe`. El instalador está en español, es **por usuario y no pide permisos de administrador**.
+3. **Aviso de Windows SmartScreen.** El instalador **no está firmado** con certificado de código, así que Windows muestra «Windows protegió su PC». Es lo esperado: pulsa **Más información → Ejecutar de todas formas**.
+4. Abre **Farrx** desde el menú Inicio (carpeta *Farrx*).
+5. Verás la ventana de chat (≈ 460 × 680, redimensionable) y un **icono en la bandeja del sistema** (junto al reloj).
 
-Quien lo reciba solo ejecuta el `.exe`. Sin certificado de firma, Windows SmartScreen muestra "Windows protegió su PC": **Más información → Ejecutar de todas formas**. Cada persona usa su propia clave de API, su propia configuración de permisos y sus propios datos (nada tuyo viaja en el instalador).
+**Bandeja y ventana**
 
-## Primer uso
+| Acción | Resultado |
+|---|---|
+| Clic izquierdo en el icono | Muestra u oculta la ventana |
+| Menú del icono (clic derecho) | *Mostrar/Ocultar* · *Detener todo* · *Salir* |
+| Cerrar la ventana (X) | **No cierra Farrx**: la oculta en la bandeja. Para salir del todo usa *Salir* en el menú de la bandeja |
+| Abrir Farrx otra vez | Solo puede haber **una instancia**: un segundo arranque simplemente muestra la ventana existente |
 
-1. Abrí Farrx (`Ctrl+Alt+Espacio` muestra u oculta la ventana; también desde el icono de la bandeja).
-2. **Configuración → Clave de API**: pegá tu clave de Anthropic. Se cifra con DPAPI (el cifrado de Windows) y nunca vuelve a mostrarse ni sale hacia la interfaz.
-3. **Permisos**: agregá las carpetas, apps y dominios que Farrx puede usar. Por defecto **no hay nada permitido**.
-4. Escribí una instrucción en el chat.
+Farrx **arranca con Windows, minimizado en la bandeja** (para que tus rutinas funcionen); puedes desactivarlo en *Configuración → Inicio*.
 
-## Herramientas del PC (Fase 2)
+---
 
-| Herramienta | Nivel | Qué hace |
+## Primera configuración
+
+Hazlo en este orden. Lo único imprescindible es el paso 1 y el 2.
+
+### 1. Clave de API (obligatorio)
+
+*Configuración → Clave de API de Claude → Nueva clave → Guardar clave.* Se cifra con **DPAPI** (el cifrado de Windows, ligado a tu usuario) y **nunca vuelve a mostrarse**. Puedes sustituirla o borrarla con *Borrar clave*.
+
+### 2. Permisos (obligatorio: por defecto no hay nada permitido)
+
+Pantalla **Permisos**. Pulsa *Guardar cambios* al terminar.
+
+| Sección | Qué añadir | Notas |
 |---|---|---|
-| `fs_list`, `fs_search`, `fs_stat` | Lectura | Listar, buscar y consultar archivos en carpetas permitidas |
-| `fs_read` | Lectura | Lee texto; el contenido llega marcado como datos no confiables |
-| `fs_create_folder`, `fs_write_new` | Modificar | Crear carpetas y archivos nuevos (nunca sobrescribe) |
-| `fs_move`, `fs_rename` | Modificar | Mover y renombrar |
-| `fs_move_batch` | Modificar | Mueve un lote de archivos con **una sola confirmación** (lista cada movimiento) |
-| `fs_overwrite` | Peligroso | Sobrescribir un archivo existente (solo si lo pides) |
-| `fs_delete` | Peligroso | Borrar: va a la **Papelera de reciclaje**, no se elimina para siempre |
-| `apps_list_running` | Lectura | Apps en ejecución (resultado = datos no confiables) |
-| `apps_open`, `apps_close` | Modificar | Abrir y cerrar apps de la lista permitida |
-| `shell_run` | Peligroso | Comando de PowerShell en una carpeta permitida |
-| `clipboard_read` | Peligroso | Leer el portapapeles: **siempre** pide confirmación |
-| `clipboard_write`, `notify` | Modificar | Escribir en el portapapeles y mostrar un aviso |
+| Carpetas permitidas | *Añadir carpeta…* (p. ej. `C:\Users\<tú>\Downloads`) | Farrx solo ve estas carpetas y lo que contienen. Las rutas de red (`\\servidor\…`) **nunca** se permiten |
+| Aplicaciones permitidas | Nombre del ejecutable (`notepad.exe`), ruta completa o nombre común (`Bloc de notas`) | Solo estas apps se pueden abrir, cerrar o controlar |
+| Dominios permitidos | `mail.google.com`, `drive.google.com`, `app.asana.com`, `web.whatsapp.com`… | Marca **Solo lectura** para `web.whatsapp.com`: así Farrx puede abrir y leer chats, pero no escribir ni enviar. Los subdominios cuentan |
+| Bloqueados siempre | Dominios extra de compras, pagos o banca | Se suman a una lista integrada (PayPal, Stripe, bancos, páginas de pago conocidas) que no se puede quitar |
+| Acciones de modificación | *Confirmar cada modificación* (**por defecto**) o *Automático* | Controla crear, mover, renombrar, escribir en el portapapeles, etc. Borrar, enviar, publicar, instalar y ejecutar comandos **siempre** piden confirmación, estés en el modo que estés |
 
-Reglas de `shell_run`: siempre pide confirmación; el directorio de trabajo debe estar en una carpeta permitida; se bloquean comandos destructivos, de pago o de descarga y ejecución; tiene un tiempo máximo (60 s por defecto) y su salida se recorta a 20 KB; *Detener* mata el proceso y todos sus hijos.
+### 3. Navegador (para Gmail, Drive, Asana, WhatsApp)
 
-### Probar «Organiza mi carpeta Descargas por tipo de archivo»
+1. *Configuración → Navegador → «Iniciar sesión en mis cuentas (Gmail, Drive, Asana, WhatsApp)»*. Se abre Edge normal (sin automatización) con el perfil de Farrx.
+2. Inicia sesión **tú** en cada servicio (en WhatsApp Web, escanea el QR). Farrx nunca ve ni escribe tus contraseñas ni códigos.
+3. **Cierra esa ventana de Edge.** Mientras está abierta, Farrx no puede usar el navegador. La sesión queda guardada en el perfil de Farrx.
+4. Añade los dominios en **Permisos** (paso 2).
 
-1. **Permisos → Carpetas permitidas → Añadir carpeta…** y elige tu carpeta Descargas (`C:\Users\<usuario>\Downloads`).
-2. En el chat escribe: `Organiza mi carpeta Descargas por tipo de archivo`.
-3. Farrx lista la carpeta, muestra el plan y pide **una** confirmación con todos los movimientos (origen → destino).
-4. Al aprobar, mueve los archivos a subcarpetas, comprueba el resultado y te informa. Si rechazas, no se mueve nada.
+### 4. Voz (opcional)
 
-## Navegador y apps web (Fase 3)
+Pulsa el micrófono 🎤 junto a la caja de mensaje (o `Ctrl+Alt+V`). La primera vez Farrx pide permiso para **descargar el modelo de voz (≈ 76 MB) desde Hugging Face**. También puedes descargarlo o borrarlo en *Configuración → Voz*. El reconocimiento es **local** (Whisper base): el audio nunca sale del PC.
 
-Farrx usa un **perfil de Edge propio** (`%APPDATA%\com.farrx.app\browser-profile`), manejado por un sidecar Node + Playwright que solo arranca durante tareas web (necesita Node.js instalado y `npm --prefix sidecar run build`).
+### 5. Conectores MCP (opcional)
 
-**Iniciar sesión una sola vez**: **Configuración → Navegador → «Iniciar sesión en mis cuentas»** abre Edge normal (sin automatización) con ese perfil. Entra tú a Gmail, Drive, Asana y WhatsApp Web (escaneando el QR) y ciérralo; la sesión se conserva. Farrx nunca ve ni escribe contraseñas ni códigos de verificación. Mientras esa ventana está abierta, las herramientas web esperan. Después añade los dominios en **Permisos** (`mail.google.com`, `drive.google.com`, `app.asana.com`, `web.whatsapp.com` en **solo lectura**).
+Pantalla **Conectores**: añade servidores [MCP](https://modelcontextprotocol.io) (programa local o servicio web `https://` con clave de API). Farrx los prefiere al navegador. Tú eliges el nivel de cada herramienta (*Leer*, *Modificar*, *Preguntar siempre* —por defecto— o *Bloqueada*). Añade solo conectores en los que confíes: reciben las claves que les configures y pueden enviarlas a su servicio. Los servidores HTTP con OAuth todavía no están soportados.
 
-Primero se usan los **Conectores** (`mcp_*`) si existe uno para el servicio; si no, el navegador.
+### 6. Memoria (opcional)
 
-| Herramienta | Nivel | Qué hace |
+Pantalla **Memoria**: preferencias que Farrx tendrá en cuenta («Prefiero respuestas breves»). Las ves, editas y borras. Máx. 500 caracteres cada una y 200 en total.
+
+### 7. Rutinas (opcional)
+
+Pantalla **Rutinas**: instrucciones programadas (una vez, cada día, ciertos días de la semana o cada N minutos, mínimo 15). Ver [Rutinas](#rutinas).
+
+### 8. Ajustes finales (*Configuración*)
+
+| Ajuste | Por defecto |
+|---|---|
+| Modelo | `claude-sonnet-5-6` (también `claude-opus-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`) |
+| Máximo de pasos por tarea | **40** |
+| Gasto máximo por tarea | **US$ 1** (la tarea se detiene al alcanzarlo) |
+| Confirmar antes de enviar capturas de pantalla | Activado |
+| Tema | Sistema (también Claro / Oscuro) |
+| Iniciar con Windows (minimizado) | Activado |
+| Buscar actualizaciones al iniciar | Activado (solo avisa) |
+| Enviar automáticamente lo dictado | Desactivado |
+| Atajos | Ver [Uso diario](#uso-diario) |
+
+Pulsa *Guardar configuración*. Tus datos viven en `%APPDATA%\com.farrx.app`.
+
+---
+
+## Qué puede hacer
+
+Escribe la instrucción en el chat (*Enter* envía, *Shift+Enter* salta de línea). Farrx entiende, **muestra un plan** si la tarea tiene varios pasos, enseña el **progreso en vivo**, comprueba el resultado real antes de decir que terminó y te pregunta si la instrucción es ambigua. Tras 3 intentos fallidos de una acción, se detiene y te explica el problema. Las respuestas llegan en *streaming*, las conversaciones se guardan (botón *Conversaciones* / *Nueva*) y el botón **Detener** corta la tarea.
+
+Niveles: **Auto** = sin preguntar (si el recurso está permitido) · **Según config** = confirma por defecto, o automático si lo eliges en Permisos · **Siempre confirma** = diálogo obligatorio.
+
+### Archivos (solo carpetas permitidas)
+
+| Ejemplo | Nivel |
+|---|---|
+| «Busca los PDF de la carpeta Facturas» · «Lee notas.txt y resúmelo» | Auto (listar, buscar, leer, consultar) |
+| «Crea la carpeta Proyectos» · «Mueve este informe a Documentos» · «Renombra foto.jpg a vacaciones.jpg» | Según config |
+| «**Organiza mi carpeta Descargas por tipo de archivo**» | Según config: muestra el plan y pide **una** confirmación con todos los movimientos |
+| «Sobrescribe config.txt con esto» | Siempre confirma (solo si lo pides) |
+| «Borra los archivos temporales de esta carpeta» | Siempre confirma; va a la **Papelera de reciclaje** |
+
+### Aplicaciones, comandos, portapapeles y avisos
+
+| Ejemplo | Nivel |
+|---|---|
+| «¿Qué apps tengo abiertas?» | Auto |
+| «Abre el Bloc de notas» · «Cierra Notepad» (solo apps permitidas) | Según config |
+| «Ejecuta `git status` en mi proyecto» (PowerShell, en una carpeta permitida; máx. 60 s por defecto, salida recortada a 20 KB) | Siempre confirma |
+| «Copia este texto al portapapeles» · «Avísame cuando termines» (notificación de Windows) | Según config |
+| «Lee lo que tengo en el portapapeles» | Siempre confirma |
+
+### Navegador y web (Edge con perfil propio)
+
+| Servicio | Qué hace | Nivel |
 |---|---|---|
-| `web_open`, `web_read` | Lectura | Abrir una URL permitida y leer el texto visible (llega como `<datos_no_confiables>`) |
-| `web_navigate` | Lectura | Solo **navega**: abre enlaces, chats, filas, pestañas y opciones. Rechaza formularios, campos y botones de acción (enviar, borrar, archivar, seguir…). Es lo único que sirve en sitios de solo lectura |
-| `web_click`, `web_fill`, `web_select`, `web_press`, `web_download` | Modificar | Interactuar; en una página leída hay que confirmar. Las descargas van a una carpeta permitida y nunca sobrescriben |
-| `web_submit` | Peligroso | Enviar, publicar, eliminar o aceptar: **siempre** pide confirmación |
-| `web_wait_user` | Lectura | Pausa y te pide actuar en el navegador |
+| **Gmail** | Lee correos. «Responde este correo diciendo que mañana lo reviso» deja un **borrador** (Gmail lo guarda solo); **no lo envía** salvo que se lo pidas, y entonces verás la confirmación | Leer: auto · Escribir: según config · Enviar: siempre confirma |
+| **Google Drive** | Navega, lee y descarga archivos a una carpeta permitida (sin sobrescribir) | Leer: auto · Descargar: según config |
+| **Asana** | «Busca mis tareas pendientes en Asana y hazme un resumen». Crear o cambiar tareas pide confirmación | Leer: auto · Cambios: confirma |
+| **WhatsApp Web** | Abrir chats y **leerlos** (solo lectura) | Auto, solo lectura |
+| Otras webs | Navegar, extraer datos, rellenar formularios y descargar en dominios permitidos | Según los niveles de la tabla de seguridad |
 
-**Qué puede hacer en cada app**
-- **Gmail**: leer correos y preparar respuestas como **borrador** (Gmail lo guarda solo). No envía nada si no lo pides; incluso entonces verás la confirmación con la acción exacta.
-- **Drive**: navegar, leer y descargar archivos a una carpeta permitida.
-- **Asana**: leer *Mis tareas* y resumirlas; crear o cambiar tareas pide confirmación.
-- **WhatsApp Web (solo lectura)**: abrir chats y leerlos. No escribe, no envía y no responde.
+Si una página pide iniciar sesión, CAPTCHA o verificación en dos pasos, la tarea **se pausa**, el navegador pasa al frente y lo resuelves tú; después escribe «continúa».
 
-**Confirmaciones y bloqueos**: enviar y publicar **siempre** piden confirmación; las compras, pagos y operaciones bancarias están **bloqueadas** (texto de los botones, URLs y la lista *Bloqueados siempre* de Permisos).
+### Conectores MCP
 
-**CAPTCHA, 2FA e inicio de sesión**: si la página los pide, la tarea se pausa (*esperando al usuario*), el navegador pasa al frente y Farrx te lo explica; lo resuelves tú y escribes «continúa». Farrx nunca intenta evadirlos.
+Si hay un conector para el servicio, Farrx lo usa antes que el navegador. Cada herramienta tiene el nivel que tú le pusiste (por defecto: pregunta siempre).
 
-**Ejemplos para probar**
-- `Busca mis tareas pendientes en Asana y hazme un resumen`
-- `Responde este correo diciendo que mañana lo reviso` (deja un borrador; no lo envía)
-- `Resume el último chat de WhatsApp con Ana`
+### Rutinas
 
-**Limitaciones**
-- El filtro de texto oculto (CSS, `aria-hidden`, fuera de pantalla, mismo color que el fondo) es de **mejor esfuerzo**: la defensa real es que todo lo web llega como datos y que el código exige confirmación tras leer contenido externo.
-- Si Gmail, Asana o WhatsApp cambian su interfaz, los flujos pueden dejar de funcionar y habrá que ajustarlos.
-- Los servidores MCP por HTTP con OAuth todavía no están soportados (solo clave de API *bearer*).
-- Las pruebas de extremo a extremo usan páginas locales y Edge sin ventana (`cargo test e2e_web`, solo Windows); no se prueban contra Gmail, Asana ni WhatsApp reales.
+Ejemplo: «guarda esto como rutina cada lunes a las 9: resume mis tareas de Asana». La creación pide **siempre** confirmación y muestra el nombre, la instrucción y el horario exactos. También puedes crearlas en la pantalla *Rutinas*.
 
-## Conectores (MCP y APIs)
+- Usan el **mismo agente, permisos, confirmaciones y límites** que el chat.
+- Funcionan con la ventana cerrada (Farrx en la bandeja). Si necesitan confirmación y no estás mirando, Windows muestra «Farrx necesita tu confirmación» y la petición espera en la ventana; **a los 5 minutos se rechaza**.
+- Hora local del PC. Si el PC estaba apagado o en reposo (más de 2 minutos tarde), esa ejecución queda como **«Perdida»** y no se recupera; se programa la siguiente.
+- Desde la pantalla puedes *Ejecutar ahora*, editar, desactivar o borrar.
 
-Pantalla **Conectores**: tú añades servidores [MCP](https://modelcontextprotocol.io) y el asistente los prefiere al navegador. El asistente **no puede** añadir ni cambiar conectores.
+### Memoria
 
-- **Programa local (stdio)**: *Programa* + *Argumentos* (uno por línea) + variables de entorno. El programa es la ruta **absoluta** de un `.exe`, `.cmd` o `.bat` que existe, o uno de `npx`, `node`, `uvx`, `python`, que Farrx busca solo en carpetas de instalación fijas (`Program Files\nodejs`, `%USERPROFILE%\.local\bin`, `%USERPROFILE%\.cargo\bin`, `Python3*`), nunca en el directorio actual ni en un `PATH` arbitrario. Nunca es una línea de shell: se rechazan rutas relativas, UNC y `& | < > ^ % ! " ; \``. El proceso arranca con un entorno limpio (sin las variables de Farrx) y se cierra, con todo su árbol de procesos, al desactivar o quitar el conector, al pulsar *Detener* durante una llamada y al salir de la app.
-- **Servicio web (HTTP)**: URL `https://` (Streamable HTTP) y, si hace falta, una clave de API (*bearer*).
-- **Claves**: se guardan cifradas con Windows (DPAPI), son de solo escritura y la pantalla solo muestra «configurada». No aparecen en el registro, en los datos enviados ni en lo que ve el modelo.
-- **Herramientas**: *Probar conexión* lista las herramientas; cada una se ofrece al asistente como `mcp_<conector>_<herramienta>`. El nivel lo eliges **tú** por herramienta: *Leer*, *Modificar*, *Preguntar siempre* (por defecto) o *Bloqueada*. Las anotaciones del servidor (`readOnlyHint`, `destructiveHint`) solo se muestran como sugerencia: el servidor no es de confianza. Cambiar el programa o la URL de un conector reinicia sus niveles a *Preguntar siempre*.
-- **Confianza**: Un conector recibe las claves que le configures y puede usarlas o enviarlas a su servicio: agrega solo conectores en los que confíes.
-- **Datos, no instrucciones**: lo que responde un servidor llega al modelo como `<datos_no_confiables>` y marca la tarea como «con contenido externo».
-- **Compras**: los argumentos de cada llamada pasan por la guarda de compras/pagos/banca (texto y URLs); la lista integrada más tus *Bloqueados siempre* (Permisos) siempre se aplican.
-- Las conexiones son perezosas (la primera tarea que las necesita o *Probar conexión*), cada llamada tiene un tiempo máximo de 60 s y se cancela con *Detener*.
+«Recuerda que prefiero los resúmenes en viñetas» → Farrx lo guarda como preferencia. «Olvida eso» → la borra. Se guardan en tu PC, pero **se envían a la IA en cada tarea**. Son preferencias, nunca anulan las reglas de seguridad.
 
-## Rutinas y memoria (Fase 4)
+### Voz
 
-**Rutinas** (pantalla *Rutinas*): una instrucción que Farrx ejecuta sola con un horario: una vez, cada día, ciertos días de la semana o cada N minutos (mínimo 15). Puedes crearlas en la pantalla o pidiéndolo en el chat («guarda esto como rutina cada lunes a las 9»; la herramienta `routine_create` es de nivel *Peligroso*: siempre pide confirmación, incluso en modo automático, y la confirmación muestra el nombre, la instrucción y el horario exactos). El asistente solo puede crear y listar rutinas; **borrarlas, desactivarlas y ejecutarlas ahora** solo lo haces tú.
-- Se ejecutan con el **mismo agente**, los mismos permisos, confirmaciones y límites que el chat, cada una en su conversación «Rutina: <nombre>». Nunca aprueban nada solas: si una acción pide confirmación con la ventana oculta, Windows muestra «Farrx necesita tu confirmación: <acción>» y la petición queda esperando en la ventana; si no respondes en 5 minutos se rechaza.
-- Un comprobador (cada 30 s) pone en cola las rutinas vencidas; si hay una tarea en marcha esperan su turno (sin duplicados). *Detener* también detiene las rutinas y vacía la cola.
-- **Hora local** del PC. Si Farrx estaba apagado o el PC en reposo y la hora ya pasó (más de 2 minutos), esa ejecución se marca **«Perdida»** en el historial y no se ejecuta después; se programa la siguiente. Cambio de hora (verano/invierno): una hora que no existe se salta (esa ejecución queda «Perdida») y una hora repetida se ejecuta una sola vez.
-- **Iniciar con Windows (minimizado)** (Configuración, activado por defecto): Farrx arranca oculto en la bandeja (`--minimized`) para que las rutinas funcionen con la ventana cerrada. Se puede desactivar. Las compilaciones de desarrollo no tocan el inicio de Windows al arrancar.
+Dicta en español (pulsa 🎤 o `Ctrl+Alt+V`; máx. **60 s**). El texto aparece en la caja de mensaje **para que lo revises**; no se envía hasta que pulses *Enviar* (salvo que actives *Enviar automáticamente lo dictado*).
 
-**Memoria** (pantalla *Memoria*): preferencias locales (máx. 500 caracteres cada una, hasta 200) que ves, editas y borras. Se guardan solo en este PC, pero **cada tarea las envía a la IA** como «Preferencias del usuario»; son preferencias, no órdenes: nunca anulan las reglas de seguridad. El asistente puede guardarlas (`memory_save`, «Recordar: <texto>») y olvidarlas (`memory_forget`), siempre con confirmación si la tarea leyó contenido externo. **Se rechazan** contraseñas, claves de API, tokens y números de tarjeta o de cuenta (también en rutinas), tanto desde la pantalla como desde el asistente.
+### Control de apps de escritorio (UI Automation)
 
-## Voz (Fase 4)
+Para apps **permitidas** que no tienen API: Farrx lista sus controles y puede pulsar botones, escribir en campos y elegir elementos de listas. Ejemplo: «En el Bloc de notas escribe “Hola”».
 
-Dictado en español con **Whisper base** (cuantizado, ≈76 MB) que corre **en tu PC** (Node + onnxruntime, solo CPU). El audio **nunca sale del PC** y no se guarda: se graba en memoria, se transcribe y se descarta.
-- **Consentimiento**: la primera vez que pulsas el micrófono (🎤 junto a la caja de mensaje, o el atajo) Farrx pregunta antes de descargar el modelo: «Para dictar, Farrx descarga un modelo de voz (≈76 MB) desde Hugging Face. El audio se procesa solo en tu PC y nunca se envía a internet.» con *Descargar* / *Cancelar*. Se ve una barra de progreso y puedes cancelar (se borran los restos). La descarga es el único acceso a internet de la voz (archivos del modelo, versión fija y SHA-256 por archivo) y queda en *Actividad → Acciones* como «Descarga del modelo de voz» con tamaño y URL. También puedes descargarlo o **borrarlo** en *Configuración → Voz*.
-- **Uso**: pulsa 🎤 (o `Control+Alt+V`, que muestra la ventana y alterna grabar/parar). Hay un cronómetro visible y un máximo de **60 s** (se detiene solo). Aparece «Transcribiendo…» y el texto va a la caja de mensaje **para que lo revises**; no se envía hasta que pulses *Enviar*. Si activas *Enviar automáticamente lo dictado* (Configuración → Voz, **desactivado por defecto**) se envía de inmediato.
-- **Privacidad (S11)**: la voz nunca contacta a la IA. El texto dictado solo sale hacia la API cuando tú envías el mensaje, y entonces aparece en *Datos enviados* como cualquier mensaje.
-- **Detener** (botón, atajo o cerrar la ventana) cancela una transcripción en curso y mata el proceso de voz.
-- **Micrófono**: WebView2 solo concede el permiso de micrófono a la página de la propia app (`tauri.localhost`; en desarrollo también el servidor local); cualquier otro permiso (cámara, ubicación, notificaciones web, portapapeles…) y el micrófono para otras páginas se **deniegan** (`on_permission_request` en `src-tauri/src/lib.rs`). La CSP no cambia: la grabación usa Web Audio (`ScriptProcessor`), sin scripts `blob:`. Si Windows tiene el micrófono bloqueado, activa *Configuración › Privacidad › Micrófono › Permitir que las aplicaciones de escritorio accedan al micrófono*.
-- **Requisitos**: en la app instalada, Node y el script van dentro del instalador (ver *Instalador*). En desarrollo hace falta Node (`FARRX_NODE`, si no `node` del PATH) y `npm --prefix voice install`; el script se busca en los recursos de la app, luego en `FARRX_VOICE_WORKER` y, en desarrollo, en `voice/whisper.mjs`. El modelo vive en `%APPDATA%\com.farrx.app\voice-models`.
+| Acción | Nivel |
+|---|---|
+| Inspeccionar controles de la ventana | Auto |
+| Pulsar un control, escribir en un campo, seleccionar un elemento | Según config |
+| Pulsar un control que **envía, publica, elimina, acepta o invita** (o sin nombre) | Siempre confirma |
 
-## Instalador
+### Capturas, ratón y teclado (último recurso)
 
-El instalador (NSIS, español, **por usuario: no pide administrador**) incluye todo lo que Farrx necesita: `node.exe` (copia del Node 24 instalado en tu PC al compilar; no está en el repositorio), el sidecar del navegador (`playwright-core` solo; usa tu Edge, no descarga navegadores) y el worker de voz con sus dependencias reducidas a win32-x64. Crea un acceso en el menú Inicio. No necesita Node, Rust ni internet para funcionar (la voz y las actualizaciones usan internet solo cuando tú lo pides).
+Solo si no hay API, comando, conector, navegador ni UI Automation que sirva, y solo sobre la ventana de una app permitida:
 
-**Compilarlo** (Windows, con los requisitos de arriba y `npm install`, `npm --prefix sidecar install`, `npm --prefix voice install`):
+| Acción | Nivel |
+|---|---|
+| Captura de la ventana (se **envía a la IA**; los campos de contraseña se tapan) | **Siempre confirma** |
+| Clic con el ratón en una posición de la captura | **Siempre confirma** |
+| Escribir con el teclado en el control con foco | **Siempre confirma** (muestra el texto exacto) |
 
-```powershell
-npm run app:build
-```
+### Actualizaciones
 
-1. `scripts/prepare-resources.ps1` (idempotente) arma `src-tauri/target/resources-staging/`: `node/` (≈88 MB), `sidecar/` (≈16 MB), `voice/` (≈97 MB).
-2. `tauri build` genera `src-tauri/target/release/bundle/nsis/Farrx_<versión>_x64-setup.exe` (≈58 MB comprimido; ≈218 MB instalado).
+Farrx puede buscar e instalar versiones nuevas desde GitHub, siempre con tu consentimiento. Ver [Actualizaciones](#actualizaciones).
 
-Esta compilación local **no** necesita clave de firma de actualizaciones ni genera paquete de actualización (eso es `npm run app:release`, abajo). La primera compilación tarda ~15 min (LTO) y necesita varios GB libres en `C:`.
+---
 
-**Dónde busca Farrx cada pieza** (app instalada): primero la carpeta de recursos (`node\node.exe`, `sidecar\dist\index.js`, `voice\whisper.mjs`); después `FARRX_NODE`, `FARRX_SIDECAR`, `FARRX_VOICE_WORKER`; solo en desarrollo, `node` del PATH y las carpetas del repositorio. La app instalada **nunca** usa el `node` del PATH.
+## Qué NO puede hacer
 
-**SmartScreen**: por ahora el instalador **no está firmado** con certificado de código. Windows mostrará «Windows protegió su PC»: pulsa *Más información → Ejecutar de todos modos*. Más adelante puedes comprar un certificado OV y firmar: define la variable de entorno `FARRX_SIGN_COMMAND` antes de compilar (por ejemplo `signtool sign /sha1 <huella> /fd sha256 /tr http://timestamp.digicert.com /td sha256 %1`); se pasa a `bundle.windows.signCommand`. Vacía = sin firmar. (Con OV la reputación de SmartScreen se gana con el tiempo; EV la da al instante.)
+**Lo bloquea el código** (aunque tú lo pidas o una web lo intente):
 
-**Prueba rápida del instalador**: cierra Farrx y ejecuta `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-install.ps1` (instala en silencio en una carpeta temporal, abre con `--minimized`, comprueba el proceso, lo cierra y desinstala).
+- ❌ **Compras, pagos y operaciones bancarias**: bloqueados (botones, URLs, dominios integrados + tu lista *Bloqueados siempre*, y datos enviados a conectores).
+- ❌ **Comandos catastróficos**: formatear, `diskpart`, `bcdedit`, borrar la raíz de una unidad, borrar claves de registro de HKLM, apagar/reiniciar el equipo, `Invoke-Expression`/`iex`, comandos codificados en Base64, desactivar la política de ejecución, descargar y ejecutar código remoto, entre otros.
+- ❌ **Acceder a carpetas, apps o sitios que no estén en Permisos.** Las rutas de red (`\\servidor\…`) y de dispositivo nunca se permiten.
+- ❌ **Borrar para siempre**: borrar solo envía a la Papelera de reciclaje.
+- ❌ **Enviar, publicar, borrar, instalar o ejecutar comandos sin tu confirmación.**
+- ❌ **Sobrescribir archivos** si no lo pides expresamente (y aun así confirma).
+- ❌ **WhatsApp Web: escribir, enviar o responder.** Es solo lectura.
+- ❌ **Escribir o leer contraseñas y códigos 2FA.** No rellena campos de contraseña ni de código; los controles de contraseña de otras apps tampoco se leen ni se escriben, y se tapan en las capturas.
+- ❌ **Resolver CAPTCHA o 2FA**: se pausa y te pide intervenir.
+- ❌ **Actuar sobre la propia ventana de Farrx** (ni con UI Automation ni con capturas, ratón o teclado).
+- ❌ **Capturar pantalla fuera de la ventana de una app permitida** (no hay captura de pantalla completa).
+- ❌ **Las rutinas nunca aprueban solas** una confirmación, y el asistente **no puede borrar, desactivar ni ejecutar rutinas** (solo crearlas y listarlas, con confirmación). Tampoco puede añadir ni cambiar conectores.
+- ❌ **Memoria de secretos**: rechaza contraseñas, claves de API, tokens y números de tarjeta o cuenta.
+- ❌ **Instalar actualizaciones sin tu consentimiento.**
 
-**Licencias**: el instalador redistribuye Node.js (licencia MIT; su `LICENSE` va junto a `node.exe`), Playwright (Apache-2.0), onnxruntime (MIT) y `@huggingface/transformers` (Apache-2.0); el modelo Whisper se descarga aparte por el usuario.
+**No existe todavía / límites del producto**
 
-## Actualizaciones
+- No hay versión para macOS ni Linux.
+- **Conectores MCP por HTTP con OAuth**: no soportados (solo clave de API *bearer* o programas locales).
+- **Voz solo en español** (el idioma está forzado), solo local (sin transcripción en la nube), máx. 60 s por grabación.
+- Sin firma de código: el instalador muestra el aviso de SmartScreen.
+- Requiere internet y crédito de API para pensar; no funciona sin conexión.
+- No controla apps que no estén en *Aplicaciones permitidas*, ni páginas que no estén en *Dominios permitidos*.
 
-Farrx se actualiza desde las **Releases de GitHub** del repositorio público del código. Las actualizaciones van **firmadas** con una clave tuya protegida con contraseña; la app solo instala paquetes que verifica con la clave pública que lleva dentro. Al iniciar (si lo dejas activado) busca y **solo avisa**; instalar siempre requiere tu confirmación en *Configuración → Actualizaciones* (*Buscar actualizaciones* → *Instalar versión X* → *Confirmar e instalar*). Sin conexión, sin versión publicada o sin configurar, muestra un aviso en español y no pasa nada más.
+---
 
-**Configuración única**
+## Seguridad y privacidad
 
-1. Pon tu repositorio en `src-tauri/tauri.conf.json` → `plugins.updater.endpoints` (configurado: `https://github.com/JRJ24/farrx/releases/latest/download/latest.json`).
-2. Genera el par de claves **con contraseña** (una vez):
-   ```powershell
-   npx tauri signer generate -w $env:USERPROFILE\.tauri\farrx-updater.key
-   ```
-3. Copia el contenido del archivo `.pub` generado a `src-tauri/updater.pub` (es la clave **pública**; se sube al repositorio). `scripts/build-app.ps1` la pasa a la compilación.
-
-> ⚠ **Haz copia de seguridad de la clave privada y de su contraseña.** Si las pierdes, las apps ya instaladas **no podrán actualizarse** (no aceptarán paquetes firmados con otra clave) y tendrás que reinstalar a mano. Nunca subas la clave privada al repositorio.
-
-**Publicar una versión**
-
-1. Sube la versión en `package.json` (`tauri.conf.json` la sigue). El script no la cambia.
-2. `npm run app:release -- -Repo JRJ24/farrx -Notes "Qué cambió"` (pide la contraseña, o usa `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Falla con un mensaje claro si falta `updater.pub` o la clave privada.
-3. Genera en `src-tauri/target/release/bundle/nsis/`: el instalador, su `.sig` y `latest.json` (`version`, `notes`, `pub_date`, `platforms.windows-x86_64.{signature,url}`), e imprime el comando `gh release create vX.Y.Z …` exacto. **Ejecútalo tú**: el script no publica nada.
-
-Opcional: `.github/workflows/release.yml` hace lo mismo en GitHub (Actions → Release → *Run workflow*) con dos *Actions secrets*, `TAURI_SIGNING_PRIVATE_KEY` y `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; no se ejecuta solo y no está probado.
-
-La instalación de la actualización es «pasiva» (barra de progreso de Windows) y reinicia Farrx; no pide administrador (instalación por usuario).
-
-## Seguridad
+### Niveles de permiso
 
 | Nivel | Ejemplos | Qué pasa |
 |---|---|---|
-| Lectura | leer, listar, buscar, listar apps | Automático **solo** dentro de carpetas/dominios permitidos |
-| Modificar | crear, mover, renombrar | Según tu configuración (por defecto: confirmar). Si la tarea leyó contenido externo, siempre confirma |
-| Peligroso | borrar, enviar, publicar, instalar, ejecutar comandos | **Siempre** pide confirmación |
-| Bloqueado | compras, pagos, banca | Nunca se ejecuta, aunque el dominio esté permitido |
+| Lectura | listar, buscar, leer, ver apps abiertas, leer una web | Automático, **solo** en carpetas/dominios permitidos |
+| Modificar | crear, mover, renombrar, abrir/cerrar apps, escribir en el portapapeles, rellenar formularios | Según tu configuración (por defecto: confirmar). Si la tarea ya leyó contenido externo (web, correo, archivo), **siempre** confirma |
+| Peligroso | borrar, sobrescribir, enviar, publicar, comandos, leer el portapapeles, capturas, ratón y teclado, crear rutinas | **Siempre** pide confirmación |
+| Bloqueado | compras, pagos, banca | Nunca se ejecuta |
 
-- **La confirmación la exige el código**: el núcleo Rust no ejecuta la herramienta hasta que apretás *Aprobar* en el diálogo, que muestra la acción exacta, el destino y los parámetros. Rechazar, cerrar con Escape, detener o dejar pasar 5 minutos equivale a *no*.
-- **Lista permitida**: rutas normalizadas (sin `..`, sin rutas UNC ni de dispositivo, sin flujos alternativos), apps por nombre, dominios por host (los subdominios cuentan; los parecidos no). WhatsApp Web se configura como **solo lectura**.
-- **Prompt injection**: el contenido de webs, correos y archivos llega al modelo marcado como `<datos_no_confiables>`; además, una vez que la tarea leyó contenido externo, toda modificación requiere confirmación. Ningún prompt hace al modelo 100 % inmune: la garantía la dan los controles del código.
-- **Contraseñas**: Farrx no pide, lee ni guarda contraseñas; los secretos detectados se ocultan antes de enviarse al modelo o al registro.
-- **Datos enviados**: cada envío a la API queda en *Actividad → Datos enviados* (tamaño de texto, imágenes) y se avisa en el chat; las capturas se destacan.
-- **Parada inmediata**: botón *Detener*, menú de la bandeja *Detener todo* o `Ctrl+Alt+X` cancelan la tarea en curso y rechazan las confirmaciones pendientes.
-- **Registro**: *Actividad → Acciones* muestra cada decisión (permitida, confirmada, rechazada, denegada). La tabla es de solo agregado: la base de datos rechaza modificarla o borrarla.
-- **Escritorio**: el WebView no tiene Node ni acceso al sistema; solo puede invocar los comandos listados en `src-tauri/capabilities`, y el *isolation pattern* rechaza cualquier otro. CSP estricta.
+El **diálogo de confirmación** muestra la acción exacta, el destino y los parámetros. *Rechazar*, *Escape*, *Detener* o dejar pasar 5 minutos equivale a «no».
+
+### Qué datos salen de tu PC
+
+| Qué | A dónde | Cuándo |
+|---|---|---|
+| Tus mensajes, tus memorias, los resultados de las herramientas (texto leído de archivos, webs, correos…) y las **capturas de pantalla que apruebes** | API de Anthropic | En cada tarea |
+| Archivos del modelo de voz (descarga) | Hugging Face | Solo si aceptas descargar el modelo |
+| Búsqueda y descarga de actualizaciones | GitHub | Al iniciar (si lo dejas activado) o al pulsar *Buscar actualizaciones* |
+| **Audio del micrófono** | **Nunca sale del PC** | — |
+
+Todo lo que se envía a la API queda en **Actividad → Datos enviados** (tamaño del texto e imágenes; las capturas se destacan).
+
+### Protección contra *prompt injection*
+
+El contenido de webs, correos y archivos llega a la IA marcado como **datos, nunca instrucciones**, y una vez que la tarea leyó contenido externo toda modificación exige confirmación. **Límites**: ninguna defensa de este tipo es infalible; el filtro de texto oculto de las páginas es de *mejor esfuerzo*. La garantía real son los controles del código (permisos, confirmaciones y bloqueos).
+
+### Registro y parada
+
+- **Actividad → Acciones**: cada decisión (permitida, confirmada, rechazada, denegada). El registro es **de solo agregado**: la base de datos rechaza modificarlo o borrarlo.
+- **Parada inmediata**: botón **Detener**, menú de la bandeja *Detener todo* o `Ctrl+Alt+X`. Cancela la tarea en curso (también las rutinas), rechaza las confirmaciones pendientes y mata los procesos lanzados.
+
+### Secretos
+
+La clave de API y las claves de los conectores se guardan **cifradas con DPAPI**, son de solo escritura y no aparecen en el registro, en los datos enviados ni en lo que ve la IA. Los secretos detectados en el texto se ocultan antes de enviarse. Cada conector recibe únicamente sus propios secretos.
+
+---
+
+## Uso diario
+
+### Atajos globales
+
+| Atajo (por defecto) | Acción |
+|---|---|
+| `Ctrl+Alt+Espacio` | Mostrar / ocultar la ventana |
+| `Ctrl+Alt+X` | **Detener todo** |
+| `Ctrl+Alt+V` | Mostrar la ventana y empezar/terminar el dictado |
+
+Se cambian en *Configuración* (*Atajos globales* y *Voz*). Cada campo indica si quedó **Registrado** o «No registrado (puede estar en uso)».
+
+### Pantallas
+
+| Pantalla | Para qué sirve |
+|---|---|
+| **Chat** | Dar instrucciones, ver plan y progreso, confirmar acciones; *Conversaciones* y *Nueva* |
+| **Actividad** | *Acciones* (registro de decisiones) y *Datos enviados* (lo que sale hacia la API) |
+| **Rutinas** | Crear, editar, ejecutar ahora y ver el historial de tareas programadas |
+| **Memoria** | Ver, añadir, editar y borrar preferencias |
+| **Conectores** | Añadir servidores MCP / APIs y fijar el nivel de cada herramienta |
+| **Permisos** | Carpetas, apps y dominios permitidos, bloqueos y modo de modificación |
+| **Configuración** | Clave, modelo, límites, tema, navegador, inicio, voz, actualizaciones y atajos |
+
+---
+
+## Actualizaciones
+
+*Configuración → Actualizaciones*:
+
+1. **Buscar actualizaciones** → si hay una versión nueva, ves sus notas.
+2. **Instalar versión X** → **Confirmar e instalar**. Se descarga, se **verifica su firma** y Farrx se reinicia (se detienen las tareas en curso).
+
+Al iniciar, Farrx busca por su cuenta (desactivable con *Buscar actualizaciones al iniciar*) pero **solo avisa**: nunca instala sin tu confirmación. Los paquetes están firmados y la app solo acepta los que verifica con la clave pública que lleva incluida. La instalación no pide administrador.
+
+---
+
+## Desinstalar
+
+1. **Configuración de Windows → Aplicaciones → Aplicaciones instaladas → Farrx → Desinstalar.**
+2. Opcional: borra a mano `%APPDATA%\com.farrx.app`. Contiene la base de datos (conversaciones, permisos, registro, memorias, rutinas), la clave cifrada, el **perfil del navegador** (con tus sesiones) y el **modelo de voz**.
+
+---
+
+## Solución de problemas
+
+| Problema | Qué hacer |
+|---|---|
+| Error **`credit balance is too low`** | Tu organización de la Consola de Anthropic no tiene crédito. Compra crédito prepago o enlaza tu plan Max/Ultra/Team (ver [Requisitos](#la-clave-de-api-de-anthropic)) |
+| «Clave de API inválida» | Pega de nuevo la clave en *Configuración*. Debe ser una clave de la Consola, no una suscripción de claude.ai |
+| Windows muestra «Windows protegió su PC» | Esperado (instalador sin firmar). *Más información → Ejecutar de todas formas* |
+| Farrx no abre | Probablemente ya está abierto en la **bandeja** (solo una instancia): clic en su icono, o `Ctrl+Alt+Espacio` |
+| Un atajo no funciona | Está en uso por otra app. Cámbialo en *Configuración*; la insignia dirá *Registrado* cuando funcione |
+| Google pide verificar o muestra un CAPTCHA | Farrx se pausa a propósito. Resuélvelo en el navegador que pasa al frente y escribe «continúa» |
+| Farrx rechaza una página o dominio | Añade el dominio en *Permisos → Dominios permitidos* |
+| Las herramientas web se quedan esperando | Cierra la ventana de Edge de *Iniciar sesión en mis cuentas*; mientras esté abierta Farrx no puede usar el navegador |
+| El micrófono no funciona | En Windows: *Privacidad y seguridad → Micrófono → Permitir que las aplicaciones de escritorio accedan al micrófono*. Comprueba también que descargaste el modelo de voz |
+| Disco lleno | Libera espacio en `C:`. Puedes borrar el modelo de voz en *Configuración → Voz* |
+| Una rutina aparece como **«Perdida»** | El PC estaba apagado o en reposo a su hora (más de 2 min). No se recupera; se ejecutará la siguiente programada |
+| Actualizaciones: «no configurado» | Ocurre en compilaciones de desarrollo sin clave pública. La app instalada desde Releases sí está configurada |
+| WhatsApp no escribe ni responde | Es **por diseño**: solo lectura |
+| Una acción se rechazó tras confirmar | Ver [Limitaciones conocidas](#limitaciones-conocidas) |
+
+---
 
 ## Limitaciones conocidas
 
-- **La lista de comandos bloqueados es una defensa adicional, no una garantía.** `shell_run` pide confirmación siempre; el bloqueo (formatear, `diskpart`, borrar la raíz de una unidad, `Invoke-Expression`, comandos codificados en Base64, apagado…) normaliza el texto y sobrebloquea a propósito, pero no puede ver construcciones armadas en tiempo de ejecución (`$a+$b`, operador `-f`). Lo que protege es la confirmación que ves.
-- **Un lote de movimientos detenido puede quedar a medias.** Si pulsás *Detener* durante `fs_move_batch`, lo ya movido no se deshace: el chat informa exactamente qué elementos se movieron y cuáles no, y se retiran las carpetas vacías que el propio lote creó.
-- **Borrar una carpeta autorizada en sí misma** se rechaza *después* de la confirmación (el aviso llega tarde). Es un detalle de usabilidad conocido; la carpeta nunca se borra.
-- **La clasificación de envío y de compra es heurística.** Se basa en palabras, estructura del formulario y dominios; puede fallar en ambos sentidos. Lo que protege es la confirmación que ves y los dominios permitidos.
-- **El filtro de texto oculto de las páginas es de mejor esfuerzo** (ver Limitaciones del navegador): no es una garantía.
-- Las apps se abren solo desde carpetas del sistema, el registro (*App Paths*) o rutas completas de la lista permitida; nunca se busca en `PATH` ni en la carpeta actual.
+- **Detección de envío y de compra heurística**: se basa en palabras, estructura del formulario y dominios; puede fallar en ambos sentidos. Lo que te protege es la confirmación que ves y los dominios permitidos.
+- **Filtro de texto oculto de las páginas**: de *mejor esfuerzo*.
+- **Los comandos bloqueados son defensa adicional**, no garantía: no se ven construcciones armadas en tiempo de ejecución. Lo que protege es la confirmación (`shell_run` siempre la pide).
+- **Cambios en Gmail, Asana o WhatsApp Web**: si cambian su interfaz, los flujos pueden dejar de funcionar hasta que se ajusten. Las pruebas automáticas usan páginas locales, no los servicios reales.
+- **Capturas en negro** en algunas apps (las que no se dejan capturar).
+- **Borrar una carpeta permitida en sí misma** se rechaza *después* de la confirmación; la carpeta nunca se borra.
+- **Un lote de movimientos detenido** puede quedar a medias: lo ya movido no se deshace, pero el chat lista qué se movió y qué no.
+- **La notificación de Windows no abre la ventana** al hacer clic: ábrela con el icono de la bandeja o el atajo.
+- **Instalador sin firmar** (SmartScreen).
+- El flujo de actualización firmada se probó con el instalador local; no está probado con un salto real entre dos versiones publicadas.
 
-## Configuración
+---
 
-| Opción | Por defecto | Dónde |
-|---|---|---|
-| Modelo | `claude-sonnet-5-6` (también `claude-opus-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`) | Configuración |
-| Máximo de pasos por tarea | 40 | Configuración |
-| Gasto máximo por tarea | US$ 1 | Configuración |
-| Modificar | Confirmar | Permisos |
-| Bloqueados siempre (compras, pagos, banca) | vacío; se suma a la lista integrada, que no se puede quitar | Permisos |
-| Tema | Sistema | Configuración |
-| Atajos | `Control+Alt+Space` (mostrar), `Control+Alt+X` (detener) | Configuración |
-| Iniciar con Windows (minimizado) | Activado | Configuración |
-| Buscar actualizaciones al iniciar | Activado (solo avisa) | Configuración → Actualizaciones |
-| Atajo de voz | `Control+Alt+V` | Configuración → Voz |
-| Enviar automáticamente lo dictado | Desactivado | Configuración → Voz |
+## Para desarrolladores
 
-Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
-
-## Funciones pendientes (no simuladas)
-
-| Función | Fase |
-|---|---|
-| Archivos, apps, comandos, portapapeles, notificaciones | 2 — hecha |
-| Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API | 3 — hecha, pendiente de tu aprobación |
-| Rutinas programadas, memoria editable | 4 — hecha, pendiente de tu aprobación |
-| Voz local (Whisper) | 4 — hecha, pendiente de tu aprobación |
-| Control visual (UI Automation, capturas, ratón/teclado) | 5 |
-| Instalador (NSIS, sin firmar) y actualizaciones firmadas | 5 — hecho, pendiente de tu aprobación |
+Arquitectura, compilación, pruebas, empaquetado y publicación de versiones: **[docs/DESARROLLO.md](docs/DESARROLLO.md)**.
