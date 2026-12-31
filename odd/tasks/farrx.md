@@ -1,7 +1,7 @@
 # Farrx — asistente personal de escritorio (Windows 11)
 
 Tauri 2 (Rust core) + React + TypeScript app that executes Spanish instructions on the PC and web apps, with code-enforced permissions.
-Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 5 (control visual, instalador y actualizaciones).
+Delivered in 5 phases; each phase waits for the user's approval. Current: v0.2 improvements (multi-provider AI, per-service sign-in in Conectores).
 
 ## Specs
 
@@ -36,6 +36,9 @@ Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 
 
 - S26 (visual control, Phase 5): "Control visual: captura de pantalla, ratón y teclado, solo cuando no exista API, comando o automatización directa." + S11 "Avísame qué datos salen hacia la API, sobre todo las capturas."
 - S27 (installer and updates, Phase 5): "Control visual, instalador y actualizaciones" + L2 "una vez compiles se lo puedo pasar a otra persona" + L14: updates via GitHub Releases of the public code repo; updater key protected with a password the user sets; start unsigned (OV certificate optional later, signCommand hook ready).
+
+- S28 (multi-provider, v0.2): "Una actualizacion que debe tener Farrx ahora mismo es que soporte cualquier modelo de IA, si el usuario le coloca la api de cualquier indole para eso deberia poder usar cualquier modelo y no solo lo de antropic" + L17: editable price per model with a conservative default (US$15/US$75 per MTok) when unknown so the spend limit always applies.
+- S29 (per-service sign-in, v0.2): "tambien necesitamos que configuremos esto porque le doy a iniciar sesion no se abren las cuentas sino que solamente pide iniciar sesion y no entra a nada. Deben de estar separadas iniciar sesion con cada una para conectarla" · "y esa session no deberia estar en configuracion sino en conectores y que sea con esta opcion las que tiene y poder iniciar sesion con tercero para Farrx lo pueda ver" + L17: adding a third-party site also adds it to allowed domains with the level the user chooses (read-only or read/write).
 
 ## Tasks
 
@@ -72,6 +75,11 @@ Phase 5 — Control visual, instalador y actualizaciones.
 - T17 [S4,S6,S11,S12,S26] Last resort: window screenshot of an allowlisted app (password fields masked, confirmation before sending when confirmScreenshots, egress counts images), mouse click and keyboard type (dangerous), image tool results in the runner/LLM — worker — Risk: item 2 — commit: 23bfb4b + keyboard focus fix
 - T18 [S27] Packaging: NSIS installer (Spanish) bundling node.exe, sidecar and voice worker with pruned production deps; resource resolution; release build and size report — worker — Risk: item 5 — commit: 21f5aca
 - T19 [S27] Updater: tauri-plugin-updater with GitHub Releases latest.json endpoint (configurable), signed updates (user's password-protected key), check on start + Settings button, install with consent; release script and README; optional code-signing signCommand hook — worker — Risk: item 5 — commit: 21f5aca
+
+v0.2 — Mejoras.
+
+- T20 [S1,S3,S9,S11,S28] Multi-provider LLM: OpenAI-compatible provider (presets OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Ollama/LM Studio local, Personalizado) + Anthropic; per-provider keys (DPAPI); model list/test; tool-calling and vision capability handling; pricing table + OpenRouter live prices + editable price + conservative default; egress shows provider — worker — Risk: item 2 — commit: pending
+- T21 [S7,S19,S21,S29] Per-service sign-in in Conectores: Gmail, Drive, Asana, WhatsApp, custom sites (added to allowed domains with chosen level), status "Conectado/Sin sesión" with Verificar; remove Navegador section from Configuración — worker — commit: pending
 
 Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
 
@@ -148,3 +156,4 @@ Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400
 - L14 (user, verbatim): "apruebo lo otro las actualizaciones el GutHub Relases y compila" / "y como seria el certificado de firma" / answers: "El repo del código, público"; updater key "Sí, con contraseña que pongo yo"; "digo fase 5". Phases 3 and 4 approved. Repo owner/name not given yet (needed for the first release). Code signing explained (Artifact Signing not available outside listed countries; OV cert optional later); start unsigned. Parent pre-wired Cargo deps (updater, process, png, windows UIA/GDI/input features) and tools::ui / tools::screen registration hooks.
 - L15 Evidence (Phase 5): installer Farrx_0.1.0_x64-setup.exe 58.2 MB (NSIS, per-user, Spanish), installed 217.6 MB; smoke install/launch (--minimized, ~31 MB RAM)/uninstall OK after the user approved closing the dev instance; live Notepad UIA + screenshot test passed twice; checks fmt 0, clippy 0, cargo test 478 passed/2 ignored, vitest 75/75. Independent static verification: no BLOCKER/MAJOR; minor keyboard focus race fixed (per-key re-check). Pending from the user: updater key generation (password) and GitHub owner/repo; real signed update flow and CI workflow untested; installer unsigned (SmartScreen warning).
 - L16 (user, verbatim): "y ya hice el paso uno cual es el repositorio que debo pasarte?" — updater key generated by the user (public key copied to src-tauri/updater.pub); repository JRJ24/farrx (origin). Push of main was rejected: the OAuth token lacks the workflow scope for .github/workflows/release.yml.
+- L17 (user, verbatim): see S28/S29 quotes. Answers: costs "Precio editable + precio conservador si falta"; sites "Sí, eligiendo lectura o lectura y escritura". Phase 5 manual test result not reported (README done in 5f202ad). T20 then T21 sequentially (shared files).
