@@ -376,6 +376,8 @@ fn build_registry(
     tools::web::register(&mut registry, browser)?;
     tools::routine_tools::register(&mut registry, routines)?;
     tools::memory_tools::register(&mut registry, memories)?;
+    tools::ui::register(&mut registry)?;
+    tools::screen::register(&mut registry)?;
     // Connector tools appear and disappear as the user changes connectors (S20).
     registry.add_source(Arc::new(ConnectorTools(connectors)));
     Ok(registry)

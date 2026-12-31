@@ -6,7 +6,9 @@ pub mod fs;
 pub mod memory_tools;
 pub mod registry;
 pub mod routine_tools;
+pub mod screen;
 pub mod system;
+pub mod ui;
 pub mod web;
 
 use std::sync::{Arc, Mutex};

@@ -1,7 +1,7 @@
 # Farrx — asistente personal de escritorio (Windows 11)
 
 Tauri 2 (Rust core) + React + TypeScript app that executes Spanish instructions on the PC and web apps, with code-enforced permissions.
-Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 4 (rutinas, memoria y voz).
+Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 5 (control visual, instalador y actualizaciones).
 
 ## Specs
 
@@ -34,6 +34,9 @@ Delivered in 5 phases; each phase waits for the user's approval. Current: Phase 
 - S24 (memory, Phase 4): "Memoria: preferencias locales que yo pueda ver, editar y borrar."
 - S25 (voice, Phase 4): "un asistente personal que recibe instrucciones en español, por texto o voz" + L12: local Whisper (base model, ~150 MB); audio never leaves the PC.
 
+- S26 (visual control, Phase 5): "Control visual: captura de pantalla, ratón y teclado, solo cuando no exista API, comando o automatización directa." + S11 "Avísame qué datos salen hacia la API, sobre todo las capturas."
+- S27 (installer and updates, Phase 5): "Control visual, instalador y actualizaciones" + L2 "una vez compiles se lo puedo pasar a otra persona" + L14: updates via GitHub Releases of the public code repo; updater key protected with a password the user sets; start unsigned (OV certificate optional later, signCommand hook ready).
+
 ## Tasks
 
 Phase 1 — Base: app, chat, conexión con la IA, permisos, registro y botón de parada.
@@ -62,6 +65,13 @@ Phase 4 — Rutinas, memoria y voz.
 - T13 [S3,S4,S6,S23] Routines: storage, schedule (once/daily/weekly/interval), scheduler, run through the runner (confirmations notify and wait, never auto-approve), missed runs, history, autostart with Windows in tray (toggle), routine_create agent tool (dangerous, always confirmed), Rutinas screen — worker — commit: 54174b9 + 60646d4 (single instance) + routine_create hardening
 - T14 [S9,S24] Memory: user-visible preferences (view/edit/delete/add), memory_save/memory_forget agent tools (modify; refuse secrets), memories in the system prompt as user preferences, Memoria screen — worker — commit: 54174b9
 - T15 [S11,S25] Voice: local Whisper base engine (no audio leaves the PC), model download with explicit consent and progress, mic capture, transcript into the input for review (no auto-send by default), shortcut — workers — commit: 5cbe74b + 3b4f03e
+
+Phase 5 — Control visual, instalador y actualizaciones.
+
+- T16 [S4,S6,S7,S8,S9,S26] Windows UI Automation tools for allowlisted apps (inspect, click/invoke, type, select; never password controls; send/delete labels dangerous; purchase blocked) — worker — Risk: item 2 — commit: pending
+- T17 [S4,S6,S11,S12,S26] Last resort: window screenshot of an allowlisted app (password fields masked, confirmation before sending when confirmScreenshots, egress counts images), mouse click and keyboard type (dangerous), image tool results in the runner/LLM — worker — Risk: item 2 — commit: pending
+- T18 [S27] Packaging: NSIS installer (Spanish) bundling node.exe, sidecar and voice worker with pruned production deps; resource resolution; release build and size report — worker — Risk: item 5 — commit: pending
+- T19 [S27] Updater: tauri-plugin-updater with GitHub Releases latest.json endpoint (configurable), signed updates (user's password-protected key), check on start + Settings button, install with consent; release script and README; optional code-signing signCommand hook — worker — Risk: item 5 — commit: pending
 
 Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400: slice boundaries per task commit).
 
@@ -135,3 +145,4 @@ Delivery strategy: ask-on-risk. Forecast Phase 1: ~3500 authored lines (over 400
 - L11 Evidence (Phase 3 close): independent gentle-ai-verify (static only, no probes). Non-issues explained (fill needs refs from web_read which taints; web_press has no Ctrl+Enter). Hardened: all web outputs untrusted, post-action allowlist check -> about:blank, non-http hrefs refused and any href targeted, sanitized sidecar errors, icon-only buttons need web_submit, MCP descriptions cleaned/untrusted, connector secret disclosure; runner shows AskUser text unwrapped while keeping taint. Checks: fmt 0, clippy 0, cargo test 313/313 (incl. real headless Edge e2e), typecheck 0, vitest 36/36, sidecar 18/18. C: free ~8 GB (was full; cargo clean freed 14 GB). OAuth HTTP MCP not supported.
 - L12 (user, verbatim): "haz la fase 4" (taken as go-ahead after the Phase 3 report). Answers: voice "Whisper local (modelo base, ~150 MB)"; routines "Sí: iniciar con Windows en la bandeja". Phase 3 manual test result not reported yet. tauri-plugin-autostart 2.7 added by the parent. Build env: CMake present in VS BuildTools, libclang absent (affects whisper-rs bindgen).
 - L13 Evidence (Phase 4 close): checks fmt 0, clippy 0, cargo test 424 passed/1 ignored (real-model voice test run once by worker: passed), vitest 65/65, voice 3/3. Independent verifier UNAVAILABLE (isolated setup timed out after 30 s; not retried). Parent inline spot-check: routines run through the same runner/policy, no auto-approve path (test exists); memory lines sanitized/capped with a non-override preamble; mic permission only for the app origin. Hardened test-first: routine_create is now Dangerous (always confirmed, even in auto mode). Not exercised in a real window: mic grant, tray notification, autostart Run key.
+- L14 (user, verbatim): "apruebo lo otro las actualizaciones el GutHub Relases y compila" / "y como seria el certificado de firma" / answers: "El repo del código, público"; updater key "Sí, con contraseña que pongo yo"; "digo fase 5". Phases 3 and 4 approved. Repo owner/name not given yet (needed for the first release). Code signing explained (Artifact Signing not available outside listed countries; OV cert optional later); start unsigned. Parent pre-wired Cargo deps (updater, process, png, windows UIA/GDI/input features) and tools::ui / tools::screen registration hooks.
