@@ -1,4 +1,4 @@
-//! Routine tools for the agent (S23): `routine_create` (modify) and `routine_list` (read).
+//! Routine tools for the agent (S23): `routine_create` (dangerous: always confirmed) and `routine_list` (read).
 //! The agent cannot delete, disable or run routines: only the user does, in the Rutinas screen.
 
 use std::sync::Arc;
@@ -51,8 +51,9 @@ impl Tool for RoutineCreate {
     fn description(&self) -> &str {
         "Guarda una rutina: una instrucción que Farrx ejecutará sola con un horario (una vez, cada día, ciertos días de la semana o cada N minutos, mínimo 15). Úsala cuando el usuario pida guardar una tarea como rutina, por ejemplo «cada lunes a las 9». La instrucción debe ser completa y autosuficiente, porque se ejecutará sin el usuario delante. Se ejecuta con los mismos permisos y confirmaciones que cualquier tarea. Hora local del usuario."
     }
+    // Persistent unattended automation: always confirmed, like installing (S4).
     fn level(&self) -> RiskLevel {
-        RiskLevel::Modify
+        RiskLevel::Dangerous
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Agent
@@ -242,7 +243,7 @@ mod tests {
     fn levels_categories_and_flags() {
         let tools = all(service());
         let create = tools.iter().find(|t| t.name() == "routine_create").unwrap();
-        assert_eq!(create.level(), RiskLevel::Modify);
+        assert_eq!(create.level(), RiskLevel::Dangerous);
         assert_eq!(create.category(), ToolCategory::Agent);
         assert!(!create.untrusted_output());
         let list = tools.iter().find(|t| t.name() == "routine_list").unwrap();
@@ -346,7 +347,7 @@ mod tests {
             })
             .expect("a confirmation was requested");
         assert_eq!(req.tool, "routine_create");
-        assert_eq!(req.level, RiskLevel::Modify);
+        assert_eq!(req.level, RiskLevel::Dangerous);
         assert!(req.action.contains("Resumen de Asana"));
         assert!(req.action.contains("Resume mis tareas pendientes de Asana"));
         assert!(req.action.contains("cada lunes a las 09:00"));
@@ -371,7 +372,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_in_auto_mode_runs_without_asking_unless_the_task_read_external_content() {
+    async fn create_always_asks_even_in_auto_mode_and_after_reading_external_content() {
+        // A routine is persistent unattended automation: always confirmed, like installing.
         let svc = service();
         let (h, _) = run_with(
             &svc,
@@ -380,15 +382,15 @@ mod tests {
                 text_step("Listo"),
             ],
             ModifyMode::Auto,
-            None,
+            Some(false),
         )
         .await;
-        assert_eq!(svc.list().unwrap().len(), 1);
-        assert!(!h
+        assert!(svc.list().unwrap().is_empty(), "rejected, so nothing saved");
+        assert!(h
             .emitter
             .events()
             .iter()
-            .any(|e| matches!(e, AgentEvent::ConfirmRequest { .. })));
+            .any(|e| matches!(e, AgentEvent::ConfirmRequest { request } if request.tool == "routine_create")));
 
         // After reading a web page (tainted) the same call needs confirmation.
         let svc = service();
