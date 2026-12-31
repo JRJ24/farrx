@@ -24,18 +24,23 @@ fn placeholder_endpoint_or_empty_key_is_not_configured() {
 }
 
 #[test]
-fn the_committed_config_is_unconfigured_until_the_owner_fills_it_in() {
-    // Guards the TODO: the shipped placeholder must keep the app from calling GitHub blindly.
+fn the_committed_config_points_to_the_owner_repo_with_the_committed_public_key() {
+    // The owner configured JRJ24/farrx (L16); the public key must match src-tauri/updater.pub.
     let conf: Value = serde_json::from_str(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json")).unwrap(),
     )
     .unwrap();
     let updater = conf.pointer("/plugins/updater").expect("plugins.updater");
-    assert!(updater["endpoints"][0]
-        .as_str()
-        .unwrap()
-        .contains(ENDPOINT_PLACEHOLDER));
-    assert!(check_configuration(Some(updater)).is_err());
+    let endpoint = updater["endpoints"][0].as_str().unwrap();
+    assert!(!endpoint.contains(ENDPOINT_PLACEHOLDER));
+    assert_eq!(
+        endpoint,
+        "https://github.com/JRJ24/farrx/releases/latest/download/latest.json"
+    );
+    let pub_file =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/updater.pub")).unwrap();
+    assert_eq!(updater["pubkey"].as_str().unwrap(), pub_file.trim());
+    assert!(check_configuration(Some(updater)).is_ok());
 }
 
 #[test]

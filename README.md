@@ -194,7 +194,7 @@ Farrx se actualiza desde las **Releases de GitHub** del repositorio público del
 
 **Configuración única**
 
-1. Pon tu repositorio en `src-tauri/tauri.conf.json` → `plugins.updater.endpoints` (hoy `https://github.com/OWNER/REPO/releases/latest/download/latest.json`; **cambia `OWNER/REPO`**; mientras tenga el marcador, la app dice «no configuradas»).
+1. Pon tu repositorio en `src-tauri/tauri.conf.json` → `plugins.updater.endpoints` (configurado: `https://github.com/JRJ24/farrx/releases/latest/download/latest.json`).
 2. Genera el par de claves **con contraseña** (una vez):
    ```powershell
    npx tauri signer generate -w $env:USERPROFILE\.tauri\farrx-updater.key
@@ -206,7 +206,7 @@ Farrx se actualiza desde las **Releases de GitHub** del repositorio público del
 **Publicar una versión**
 
 1. Sube la versión en `package.json` (`tauri.conf.json` la sigue). El script no la cambia.
-2. `npm run app:release -- -Repo OWNER/REPO -Notes "Qué cambió"` (pide la contraseña, o usa `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Falla con un mensaje claro si falta `updater.pub` o la clave privada.
+2. `npm run app:release -- -Repo JRJ24/farrx -Notes "Qué cambió"` (pide la contraseña, o usa `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Falla con un mensaje claro si falta `updater.pub` o la clave privada.
 3. Genera en `src-tauri/target/release/bundle/nsis/`: el instalador, su `.sig` y `latest.json` (`version`, `notes`, `pub_date`, `platforms.windows-x86_64.{signature,url}`), e imprime el comando `gh release create vX.Y.Z …` exacto. **Ejecútalo tú**: el script no publica nada.
 
 Opcional: `.github/workflows/release.yml` hace lo mismo en GitHub (Actions → Release → *Run workflow*) con dos *Actions secrets*, `TAURI_SIGNING_PRIVATE_KEY` y `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; no se ejecuta solo y no está probado.

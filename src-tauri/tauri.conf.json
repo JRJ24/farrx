@@ -53,8 +53,8 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": ["https://github.com/OWNER/REPO/releases/latest/download/latest.json"],
-      "pubkey": "",
+      "endpoints": ["https://github.com/JRJ24/farrx/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE4OTlCRTAzRDMxRTY1OUYKUldTZlpSN1RBNzZacUx6cTBjSDQrY29kcHZRb3g5aklTRTRuUUJOR2JOK3YrWU96ZlYrWUNTTEYK",
       "windows": { "installMode": "passive" }
     }
   }
