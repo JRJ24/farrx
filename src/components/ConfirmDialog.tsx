@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { call } from '../lib/api';
+import { isScreenshotConfirmation } from '../lib/chat-state';
 import { levelLabel } from '../lib/format';
 import type { ConfirmationRequest } from '../shared/types';
 import { Alert, btnDanger, btnSecondary } from './ui';
@@ -75,6 +76,7 @@ export function ConfirmDialog({ request, onAnswered }: Props) {
   }
 
   const moves = parseMoves(request.details);
+  const sendsScreenshot = isScreenshotConfirmation(request);
 
   const rows: [string, string][] = [
     ['Herramienta', request.tool],
@@ -98,6 +100,14 @@ export function ConfirmDialog({ request, onAnswered }: Props) {
           Confirmación requerida
         </h2>
         <div id="confirm-desc" className="min-h-0 flex-1 overflow-y-auto">
+          {sendsScreenshot && (
+            <div
+              role="note"
+              className="mb-2 rounded-md bg-amber-200 px-2 py-1 text-sm font-semibold text-amber-950 dark:bg-amber-800 dark:text-amber-50"
+            >
+              ⚠ Esta acción envía una captura de pantalla a la API de Anthropic. La imagen sale de tu PC (los campos de contraseña se tapan).
+            </div>
+          )}
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             {rows.map(([k, v]) => (
               <div key={k} className="contents">

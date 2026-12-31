@@ -16,6 +16,7 @@ use crate::llm::{
 };
 use crate::policy::{evaluate_policy, Decision, PolicyRequest};
 use crate::storage::{now_iso, AuditInput, AuditRepo, ConversationsRepo, MemoryRepo, SettingsRepo};
+use crate::tools::screen::{self, ScreenImage};
 use crate::tools::{Control, PlanHandle, ToolCtx, ToolRegistry, ToolResult};
 use crate::types::{AgentEvent, AuditDecision, NewEgress, Settings, TaskStatus, ToolEventStatus};
 
@@ -70,6 +71,8 @@ struct ToolRun {
     is_error: bool,
     kind: RunKind,
     control: Option<Control>,
+    /// Screenshots the tool produced (S26): they travel inside the tool_result, never in text.
+    images: Vec<ScreenImage>,
 }
 
 impl ToolRun {
@@ -80,6 +83,7 @@ impl ToolRun {
             is_error: true,
             kind,
             control: None,
+            images: Vec::new(),
         }
     }
 }
@@ -287,6 +291,8 @@ impl AgentRunner {
         let mut cost = 0.0_f64;
         let mut tainted = false;
         let mut failures: u32 = 0;
+        // Descriptions of the screenshots currently in the context (only the latest is kept).
+        let mut shots: Vec<String> = Vec::new();
 
         loop {
             if cancel.is_cancelled() {
@@ -316,7 +322,7 @@ impl AgentRunner {
                 max_tokens: MAX_TOKENS,
             };
             // S11: record and announce what leaves the machine, before sending it.
-            if let Err(e) = self.record_egress(task_id, &request) {
+            if let Err(e) = self.record_egress(task_id, &request, &shots) {
                 return (TaskStatus::Failed, format!("No se envió nada a la IA porque no se pudo registrar la salida de datos: {e}"));
             }
             steps += 1;
@@ -398,6 +404,7 @@ impl AgentRunner {
             let mut halt: Option<(TaskStatus, String)> = None;
             let mut question: Option<String> = None;
             let mut last_error = String::new();
+            let mut new_images: Vec<ScreenImage> = Vec::new();
             for (id, name, input) in uses {
                 if cancel.is_cancelled() {
                     results.push(skipped(
@@ -454,6 +461,13 @@ impl AgentRunner {
                     content: run.content,
                     is_error: run.is_error,
                 });
+                for img in run.images {
+                    results.push(LlmContentBlock::Image {
+                        media_type: img.media_type.clone(),
+                        data_base64: img.data_base64.clone(),
+                    });
+                    new_images.push(img);
+                }
                 if failures >= MAX_CONSECUTIVE_FAILURES {
                     halt = Some((
                         TaskStatus::Failed,
@@ -467,7 +481,17 @@ impl AgentRunner {
                 role: LlmRole::User,
                 content: results,
             };
-            if let Err(e) = d.conversations.append(conversation_id, &result_msg, "") {
+            // Screenshots live only in this task's context: the stored history keeps the text.
+            let stored = LlmMessage {
+                role: LlmRole::User,
+                content: result_msg
+                    .content
+                    .iter()
+                    .filter(|b| !matches!(b, LlmContentBlock::Image { .. }))
+                    .cloned()
+                    .collect(),
+            };
+            if let Err(e) = d.conversations.append(conversation_id, &stored, "") {
                 return (TaskStatus::Failed, e.to_string());
             }
             if let Some(q) = &question {
@@ -490,12 +514,24 @@ impl AgentRunner {
             if let Some(h) = halt {
                 return h;
             }
+            if !new_images.is_empty() {
+                for m in messages.iter_mut() {
+                    m.content
+                        .retain(|b| !matches!(b, LlmContentBlock::Image { .. }));
+                }
+                shots = new_images.into_iter().map(|i| i.caption).collect();
+            }
             messages.push(assistant);
             messages.push(result_msg);
         }
     }
 
-    fn record_egress(&self, task_id: &str, request: &LlmRequest) -> Result<(), String> {
+    fn record_egress(
+        &self,
+        task_id: &str,
+        request: &LlmRequest,
+        shots: &[String],
+    ) -> Result<(), String> {
         let mut text_bytes = request.system.len();
         let mut images = 0usize;
         for m in &request.messages {
@@ -518,12 +554,19 @@ impl AgentRunner {
             model: request.model.clone(),
             text_bytes: text_bytes as i64,
             image_count: images as i64,
-            summary: format!(
-                "Se envía a {provider} ({}): instrucciones del sistema, {} mensajes del historial, {} herramientas disponibles, {text_bytes} bytes de texto y {images} imágenes.",
-                request.model,
-                request.messages.len(),
-                request.tools.len()
-            ),
+            summary: {
+                let base = format!(
+                    "Se envía a {provider} ({}): instrucciones del sistema, {} mensajes del historial, {} herramientas disponibles, {text_bytes} bytes de texto y {images} imágenes.",
+                    request.model,
+                    request.messages.len(),
+                    request.tools.len()
+                );
+                if images > 0 && !shots.is_empty() {
+                    format!("{base} Incluye: {}.", shots.join(" · "))
+                } else {
+                    base
+                }
+            },
         };
         self.deps
             .audit
@@ -716,6 +759,8 @@ impl AgentRunner {
             );
             return ToolRun::failure(RunKind::Invalid, msg);
         }
+        // A screenshot left behind by an interrupted run must never reach this one.
+        let _ = screen::take_images(task_id);
         // S12: Stop must not depend on the tool honoring its token.
         let result = tokio::select! {
             biased;
@@ -727,6 +772,12 @@ impl AgentRunner {
             r = tool.execute(&prepared, &ctx) => r,
         };
 
+        let images = if result.ok {
+            screen::take_images(task_id)
+        } else {
+            let _ = screen::take_images(task_id);
+            Vec::new()
+        };
         let mut content = redact(&result.content);
         let plain = content.clone();
         if tool.untrusted_output() {
@@ -761,6 +812,7 @@ impl AgentRunner {
             is_error: !result.ok,
             kind: RunKind::Executed { ok: result.ok },
             control: result.control,
+            images,
         }
     }
 }

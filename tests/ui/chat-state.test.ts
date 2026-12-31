@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { chatReducer, initialChatState, isRunning, statusLabel, type ChatState } from '../../src/lib/chat-state';
+import {
+  chatReducer,
+  initialChatState,
+  isRunning,
+  isScreenshotConfirmation,
+  isScreenshotEgress,
+  screenshotCount,
+  statusLabel,
+  type ChatState,
+} from '../../src/lib/chat-state';
 import type { AgentEvent, ConfirmationRequest } from '../../src/shared/types';
 
 const run = (events: AgentEvent[], from: ChatState = initialChatState) => events.reduce(chatReducer, from);
@@ -88,5 +97,23 @@ describe('chatReducer', () => {
       { type: 'task-finished', taskId: 'zz', status: 'failed', message: '' },
     ];
     expect(run(evs, s)).toBe(s);
+  });
+});
+
+describe('screenshot egress (S11)', () => {
+  const notice = (imageCount: number) => ({ ts: 'x', taskId: 't1', provider: 'anthropic', model: 'm', textBytes: 10, imageCount, summary: 's' });
+  it('flags only egress notices that carry images', () => {
+    expect(isScreenshotEgress(notice(1))).toBe(true);
+    expect(isScreenshotEgress(notice(0))).toBe(false);
+  });
+  it('counts the screenshots sent during the task', () => {
+    const s = run([started, { type: 'egress', taskId: 't1', entry: notice(0) }, { type: 'egress', taskId: 't1', entry: notice(1) }, { type: 'egress', taskId: 't1', entry: notice(2) }]);
+    expect(screenshotCount(s)).toBe(3);
+    expect(screenshotCount(initialChatState)).toBe(0);
+  });
+  it('recognizes the confirmation that sends a screenshot by its tool', () => {
+    expect(isScreenshotConfirmation({ tool: 'screen_capture' })).toBe(true);
+    expect(isScreenshotConfirmation({ tool: 'mouse_click' })).toBe(false);
+    expect(isScreenshotConfirmation(req('a'))).toBe(false);
   });
 });

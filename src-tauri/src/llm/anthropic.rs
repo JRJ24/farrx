@@ -303,11 +303,38 @@ fn block_json(b: &LlmContentBlock) -> Value {
     }
 }
 
+/// A message's blocks as API JSON. Images placed right after a `tool_result` are folded into
+/// it (its `content` becomes a list of text + image blocks), as the API expects for tool
+/// results that carry a screenshot (S26). Any other image stays a top-level block.
+fn blocks_json(blocks: &[LlmContentBlock]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::with_capacity(blocks.len());
+    let mut i = 0;
+    while i < blocks.len() {
+        let mut v = block_json(&blocks[i]);
+        i += 1;
+        if matches!(blocks[i - 1], LlmContentBlock::ToolResult { .. }) {
+            let mut images = Vec::new();
+            while i < blocks.len() && matches!(blocks[i], LlmContentBlock::Image { .. }) {
+                images.push(block_json(&blocks[i]));
+                i += 1;
+            }
+            if !images.is_empty() {
+                let text = v["content"].clone();
+                let mut parts = vec![json!({"type": "text", "text": text})];
+                parts.extend(images);
+                v["content"] = Value::Array(parts);
+            }
+        }
+        out.push(v);
+    }
+    out
+}
+
 pub fn build_body(req: &LlmRequest) -> Value {
     let messages: Vec<Value> = req
         .messages
         .iter()
-        .map(|m| json!({"role": m.role.as_str(), "content": m.content.iter().map(block_json).collect::<Vec<_>>()}))
+        .map(|m| json!({"role": m.role.as_str(), "content": blocks_json(&m.content)}))
         .collect();
     let mut body = json!({
         "model": req.model,
@@ -708,6 +735,59 @@ mod tests {
             b["messages"][1]["content"][0],
             json!({"type":"tool_result","tool_use_id":"t","content":"x","is_error":true})
         );
+    }
+
+    #[test]
+    fn images_after_a_tool_result_travel_inside_it() {
+        let img = |d: &str| LlmContentBlock::Image {
+            media_type: "image/png".into(),
+            data_base64: d.into(),
+        };
+        let tr = |id: &str, c: &str| LlmContentBlock::ToolResult {
+            tool_use_id: id.into(),
+            content: c.into(),
+            is_error: false,
+        };
+        let req = LlmRequest {
+            model: "m".into(),
+            system: "s".into(),
+            messages: vec![LlmMessage {
+                role: LlmRole::User,
+                content: vec![tr("a", "Captura"), img("AAAA"), tr("b", "x"), img("BBBB")],
+            }],
+            tools: vec![],
+            max_tokens: 10,
+        };
+        let b = build_body(&req);
+        let content = b["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2, "images are folded into the tool_result");
+        assert_eq!(
+            content[0],
+            json!({"type":"tool_result","tool_use_id":"a","content":[
+                {"type":"text","text":"Captura"},
+                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}
+            ]})
+        );
+        assert_eq!(content[1]["content"][1]["source"]["data"], json!("BBBB"));
+    }
+
+    #[test]
+    fn a_standalone_image_stays_a_top_level_block() {
+        let req = LlmRequest {
+            model: "m".into(),
+            system: "s".into(),
+            messages: vec![LlmMessage {
+                role: LlmRole::User,
+                content: vec![LlmContentBlock::Image {
+                    media_type: "image/png".into(),
+                    data_base64: "AAAA".into(),
+                }],
+            }],
+            tools: vec![],
+            max_tokens: 10,
+        };
+        let b = build_body(&req);
+        assert_eq!(b["messages"][0]["content"][0]["type"], json!("image"));
     }
 
     #[test]

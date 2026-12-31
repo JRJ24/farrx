@@ -771,3 +771,149 @@ async fn memories_in_the_prompt_are_capped() {
     assert!(system.contains("Preferencia número 119"));
     assert!(!system.contains("Preferencia número 0\n"));
 }
+
+// ---------------------------------------------------------------- screenshots (T17, S11, S26)
+
+struct ShotTool;
+
+impl Tool for ShotTool {
+    fn name(&self) -> &str {
+        "screen_capture"
+    }
+    fn description(&self) -> &str {
+        "captura de prueba"
+    }
+    fn level(&self) -> RiskLevel {
+        RiskLevel::Dangerous
+    }
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Screen
+    }
+    fn untrusted_output(&self) -> bool {
+        false
+    }
+    fn json_schema(&self) -> serde_json::Value {
+        json!({"type": "object"})
+    }
+    fn prepare(&self, input: &serde_json::Value) -> Result<crate::tools::Prepared, String> {
+        Ok(crate::tools::Prepared {
+            input: input.clone(),
+            action: "Enviar captura de notepad.exe a Claude".into(),
+            target: "notepad.exe".into(),
+            targets: vec![Target::App("notepad.exe".into())],
+            action_text: None,
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        _p: &'a crate::tools::Prepared,
+        ctx: &'a crate::tools::ToolCtx,
+    ) -> futures_util::future::BoxFuture<'a, ToolResult> {
+        Box::pin(async move {
+            crate::tools::screen::stash_image(
+                &ctx.task_id,
+                crate::tools::screen::ScreenImage {
+                    media_type: "image/png".into(),
+                    data_base64: "SECRETPNGBYTES".into(),
+                    caption: "Captura de Bloc de notas (800x600)".into(),
+                },
+            );
+            ToolResult::ok("Captura de Bloc de notas (800x600) adjunta.")
+        })
+    }
+}
+
+fn images_in(req: &LlmRequest) -> usize {
+    req.messages
+        .iter()
+        .flat_map(|m| m.content.iter())
+        .filter(|b| matches!(b, LlmContentBlock::Image { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn a_screenshot_result_reaches_the_model_as_an_image_and_is_logged_as_egress() {
+    let provider = FakeProvider::new(vec![
+        tool_step("screen_capture", json!({})),
+        tool_step("screen_capture", json!({})),
+        text_step("fin"),
+    ]);
+    let h = Harness::new(provider, vec![Arc::new(ShotTool)]);
+    h.settings
+        .update(json!({"allowedApps": ["notepad.exe"]}))
+        .unwrap();
+    h.auto_respond(true);
+    let (status, _) = h.run("mira la pantalla").await;
+    assert_eq!(status, TaskStatus::Completed);
+
+    let reqs = h.provider.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 3);
+    let last_msg = |r: &LlmRequest| r.messages.last().unwrap().content.clone();
+    assert!(matches!(
+        last_msg(&reqs[1]).as_slice(),
+        [
+            LlmContentBlock::ToolResult { is_error: false, .. },
+            LlmContentBlock::Image { media_type, data_base64 }
+        ] if media_type == "image/png" && data_base64 == "SECRETPNGBYTES"
+    ));
+    assert_eq!(images_in(&reqs[0]), 0);
+    assert_eq!(images_in(&reqs[1]), 1);
+    // Only the latest screenshot stays in the context.
+    assert_eq!(images_in(&reqs[2]), 1);
+    drop(reqs);
+
+    let egress: Vec<NewEgress> = h
+        .emitter
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            AgentEvent::Egress { entry, .. } => Some(entry),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        egress.iter().map(|e| e.image_count).collect::<Vec<_>>(),
+        [0, 1, 1]
+    );
+    assert!(
+        egress[1]
+            .summary
+            .contains("Captura de Bloc de notas (800x600)"),
+        "{}",
+        egress[1].summary
+    );
+    assert_eq!(h.audit.list_egress(10, 0).unwrap().len(), 3);
+
+    // Image bytes are never logged nor persisted.
+    for e in h.audit.list(500, 0).unwrap() {
+        let all = format!("{:?}", e);
+        assert!(!all.contains("SECRETPNGBYTES"), "audit leaks image: {all}");
+    }
+    let started = h.emitter.events().into_iter().find_map(|e| match e {
+        AgentEvent::TaskStarted {
+            conversation_id, ..
+        } => Some(conversation_id),
+        _ => None,
+    });
+    let history = h.conversations.history(&started.unwrap(), 60).unwrap();
+    assert!(history
+        .iter()
+        .flat_map(|m| m.content.iter())
+        .all(|b| !matches!(b, LlmContentBlock::Image { .. })));
+}
+
+#[tokio::test]
+async fn a_rejected_screenshot_sends_no_image() {
+    let provider = FakeProvider::new(vec![
+        tool_step("screen_capture", json!({})),
+        text_step("ok"),
+    ]);
+    let h = Harness::new(provider, vec![Arc::new(ShotTool)]);
+    h.settings
+        .update(json!({"allowedApps": ["notepad.exe"], "modifyMode": "auto", "confirmScreenshots": false}))
+        .unwrap();
+    h.auto_respond(false);
+    h.run("mira").await;
+    let reqs = h.provider.requests.lock().unwrap();
+    assert_eq!(images_in(&reqs[1]), 0);
+}

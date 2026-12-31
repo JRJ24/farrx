@@ -50,6 +50,21 @@ export const initialChatState: ChatState = {
   nextToolKey: 1,
 };
 
+/** True when this egress notice carries screenshots (S11): the UI highlights it. */
+export function isScreenshotEgress(entry: Pick<EgressNotice, 'imageCount'>): boolean {
+  return entry.imageCount > 0;
+}
+
+/** Total screenshots sent to the API during the current task. */
+export function screenshotCount(state: ChatState): number {
+  return state.egress.reduce((n, e) => n + (e.imageCount > 0 ? e.imageCount : 0), 0);
+}
+
+/** Does approving this confirmation send a screenshot to the API? Decided by the tool, not by text. */
+export function isScreenshotConfirmation(request: Pick<ConfirmationRequest, 'tool'>): boolean {
+  return request.tool === 'screen_capture';
+}
+
 export function isRunning(state: ChatState): boolean {
   return state.status === 'running';
 }
