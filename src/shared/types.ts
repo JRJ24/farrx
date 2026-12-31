@@ -266,3 +266,27 @@ export interface MemoryItem {
   createdAt: string;
   updatedAt: string;
 }
+
+// ------------------------------------------------------------------ updates (S27)
+
+export interface UpdateInfo {
+  available: boolean;
+  version: string | null;
+  notes: string | null;
+  date: string | null;
+}
+
+export interface UpdateStatus {
+  currentVersion: string;
+  /** False while the endpoint is the OWNER/REPO placeholder or the public key is missing. */
+  configured: boolean;
+  autoCheck: boolean;
+  /** Found by the last check and still waiting for the user's decision. */
+  pending: UpdateInfo | null;
+}
+
+export interface UpdateProgress {
+  phase: 'downloading' | 'installing' | 'done';
+  received: number;
+  total: number | null;
+}

@@ -15,6 +15,7 @@ pub mod shortcuts;
 pub mod storage;
 pub mod tools;
 pub mod types;
+pub mod updater;
 pub mod validation;
 pub mod voice;
 
@@ -160,6 +161,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         voice::service::engine_for_app(&data_dir, app.path().resource_dir().ok().as_deref()),
         AuditRepo::new(db.clone()),
     ));
+    app.manage(updater::UpdaterState::new(&data_dir));
     let secret_store = Arc::new(SecretStore::new(data_dir));
     let credential_source = {
         let store = secret_store.clone();
@@ -243,6 +245,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     // Routines run from here on, with or without a visible window (S23).
     tauri::async_runtime::spawn(scheduler.run());
+    // Updates: look once at startup (if enabled) and notify; installing always needs consent.
+    tauri::async_runtime::spawn(updater::startup_check(handle.clone()));
     Ok(())
 }
 
@@ -284,6 +288,9 @@ pub fn run() {
             Some(vec![autostart::MINIMIZED_ARG]),
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // Updates are driven from Rust commands (`updates_*`); no capability exposes these plugins to the webview.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(setup)
         .on_window_event(|window, event| {
             // Closing hides to the tray; quitting is only from the tray menu.
@@ -334,6 +341,10 @@ pub fn run() {
             commands::voice_cancel_download,
             commands::voice_delete_model,
             commands::voice_transcribe,
+            commands::updates_status,
+            commands::updates_set_auto_check,
+            commands::updates_check,
+            commands::updates_install,
         ])
         .build(tauri::generate_context!())
         .expect("error al iniciar Farrx");

@@ -269,9 +269,10 @@ async fn stop_cancels_an_in_flight_transcription_and_kills_the_worker() {
 // ---------- worker resolution ----------
 
 #[test]
-fn worker_resolution_prefers_env_then_resources_then_repo() {
+fn worker_resolution_prefers_resources_then_env_then_repo() {
     let res = scratch("res");
     let repo = std::path::PathBuf::from("repo/voice/whisper.mjs");
+    // No bundled worker: the env override, then the repo.
     assert_eq!(
         resolve_worker(Some("X:\\w.mjs".into()), Some(&res), repo.clone()),
         std::path::PathBuf::from("X:\\w.mjs")
@@ -285,6 +286,11 @@ fn worker_resolution_prefers_env_then_resources_then_repo() {
     std::fs::write(res.join("voice").join("whisper.mjs"), "").unwrap();
     assert_eq!(
         resolve_worker(None, Some(&res), repo.clone()),
+        res.join("voice").join("whisper.mjs")
+    );
+    // A bundled worker wins over the env override.
+    assert_eq!(
+        resolve_worker(Some("X:\\w.mjs".into()), Some(&res), repo.clone()),
         res.join("voice").join("whisper.mjs")
     );
     let _ = std::fs::remove_dir_all(res);

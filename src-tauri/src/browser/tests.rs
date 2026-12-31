@@ -120,9 +120,62 @@ fn sidecar_is_resolved_from_resources_when_present() {
     c.sidecar = None;
     c.resource_dir = Some(dir.0.join("res"));
     let b = BrowserBridge::new(c);
-    if std::env::var_os("FARRX_SIDECAR").is_none() {
-        assert_eq!(b.resolve_sidecar().unwrap(), dist.join("index.js"));
+    // The bundled sidecar wins even over FARRX_SIDECAR.
+    assert_eq!(b.resolve_sidecar().unwrap(), dist.join("index.js"));
+}
+
+#[test]
+fn sidecar_order_is_resources_then_env_then_repo() {
+    let dir = Scratch::new();
+    let res = dir.0.join("res");
+    let repo = PathBuf::from("repo/index.js");
+    assert_eq!(pick_sidecar(None, Some(&res), repo.clone()), repo);
+    assert_eq!(
+        pick_sidecar(Some("X:\\s.js".into()), Some(&res), repo.clone()),
+        PathBuf::from("X:\\s.js")
+    );
+    assert_eq!(pick_sidecar(Some(" ".into()), None, repo.clone()), repo);
+    let dist = res.join("sidecar").join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(dist.join("index.js"), "").unwrap();
+    assert_eq!(
+        pick_sidecar(Some("X:\\s.js".into()), Some(&res), repo),
+        dist.join("index.js")
+    );
+}
+
+#[test]
+fn node_is_bundled_first_and_production_never_uses_path() {
+    let dir = Scratch::new();
+    let res = dir.0.join("res");
+    // Production without a bundled node and without FARRX_NODE: an error, never `node`.
+    let e = resolve_node(None, None, Some(&res), true).unwrap_err();
+    assert!(e.contains("Reinstala Farrx"), "{e}");
+    assert!(resolve_node(None, None, None, true).is_err());
+    assert!(resolve_node(None, Some("  ".into()), Some(&res), true).is_err());
+    // FARRX_NODE is accepted in production.
+    assert_eq!(
+        resolve_node(None, Some("C:\\n\\node.exe".into()), Some(&res), true).unwrap(),
+        "C:\\n\\node.exe"
+    );
+    // Dev may use PATH.
+    assert_eq!(resolve_node(None, None, Some(&res), false).unwrap(), "node");
+    // The bundled node wins over FARRX_NODE, in production and in dev.
+    let bundled = res.join("node");
+    std::fs::create_dir_all(&bundled).unwrap();
+    std::fs::write(bundled.join("node.exe"), "").unwrap();
+    let want = bundled.join("node.exe").to_string_lossy().into_owned();
+    for production in [true, false] {
+        assert_eq!(
+            resolve_node(None, Some("X:\\n.exe".into()), Some(&res), production).unwrap(),
+            want
+        );
     }
+    // The explicit test override still comes first.
+    assert_eq!(
+        resolve_node(Some("fake".into()), None, Some(&res), true).unwrap(),
+        "fake"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

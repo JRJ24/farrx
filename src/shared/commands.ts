@@ -25,6 +25,8 @@ import type {
   SecretsStatus,
   Settings,
   ShortcutStatus,
+  UpdateInfo,
+  UpdateStatus,
   VoiceStatus,
 } from './types';
 
@@ -33,6 +35,9 @@ export const AGENT_EVENT = 'agent-event';
 export const VOICE_PROGRESS_EVENT = 'voice-progress';
 /** The voice shortcut was pressed: start or stop dictation (no payload). */
 export const VOICE_TOGGLE_EVENT = 'voice-toggle';
+
+/** Install progress of an update: payload `UpdateProgress`. */
+export const UPDATE_PROGRESS_EVENT = 'updates-progress';
 
 export interface Commands {
   chat_send: { args: { conversationId: string | null; text: string }; result: { taskId: string; conversationId: string } };
@@ -86,6 +91,13 @@ export interface Commands {
   voice_delete_model: { args: Record<string, never>; result: null };
   /** `audio` is the base64 of a 16-bit PCM WAV (max 4 MB, up to 60 s). Returns the text; Stop cancels it. */
   voice_transcribe: { args: { audio: string }; result: string };
+  /** Current version, whether the updater is configured, the startup-check preference and a waiting update. */
+  updates_status: { args: Record<string, never>; result: UpdateStatus };
+  updates_set_auto_check: { args: { enabled: boolean }; result: null };
+  /** Rejects with a Spanish message when not configured, offline or nothing is published. */
+  updates_check: { args: Record<string, never>; result: UpdateInfo };
+  /** Only after the user accepted `version`. Verifies the signature; Windows restarts the app. Progress on UPDATE_PROGRESS_EVENT. */
+  updates_install: { args: { version: string }; result: null };
 }
 
 export type CommandName = keyof Commands;
@@ -127,4 +139,8 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'voice_cancel_download',
   'voice_delete_model',
   'voice_transcribe',
+  'updates_status',
+  'updates_set_auto_check',
+  'updates_check',
+  'updates_install',
 ];

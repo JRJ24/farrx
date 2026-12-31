@@ -80,31 +80,42 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// Worker script like the browser sidecar: `FARRX_VOICE_WORKER`, then the bundled resource,
+/// Worker script like the browser sidecar: the bundled resource, then `FARRX_VOICE_WORKER`,
 /// then the repository checkout (dev).
 pub fn resolve_worker(
     env: Option<String>,
     resource_dir: Option<&Path>,
     repo_default: PathBuf,
 ) -> PathBuf {
-    if let Some(p) = env.filter(|p| !p.trim().is_empty()) {
-        return PathBuf::from(p);
-    }
     if let Some(r) = resource_dir {
         let p = r.join("voice").join("whisper.mjs");
         if p.exists() {
             return p;
         }
     }
+    if let Some(p) = env.filter(|p| !p.trim().is_empty()) {
+        return PathBuf::from(p);
+    }
     repo_default
 }
 
-/// The engine as the app runs it: models in `<app_data>/voice-models`, `FARRX_NODE` or `node`.
+/// The engine as the app runs it: models in `<app_data>/voice-models`; node as the browser
+/// sidecar resolves it (bundled first, PATH only in dev builds).
 pub fn engine_for_app(data_dir: &Path, resource_dir: Option<&Path>) -> VoiceEngine {
-    let node = std::env::var("FARRX_NODE")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "node".into());
+    let node = crate::browser::resolve_node(
+        None,
+        std::env::var("FARRX_NODE").ok(),
+        resource_dir,
+        !cfg!(debug_assertions),
+    )
+    // No node: point at the expected bundled path so the transcription error names it.
+    .unwrap_or_else(|_| {
+        resource_dir
+            .map(|r| r.join("node").join("node.exe"))
+            .unwrap_or_else(|| PathBuf::from("node.exe"))
+            .to_string_lossy()
+            .into_owned()
+    });
     let worker = resolve_worker(
         std::env::var("FARRX_VOICE_WORKER").ok(),
         resource_dir,

@@ -36,7 +36,26 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "Farrx",
+    "copyright": "Copyright (c) Farrx",
+    "category": "Productivity",
     "shortDescription": "Asistente personal de escritorio",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "longDescription": "Farrx recibe instrucciones en español, por texto o voz, y las ejecuta en tu PC y tus aplicaciones web con permisos controlados.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Spanish"],
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Farrx"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/OWNER/REPO/releases/latest/download/latest.json"],
+      "pubkey": "",
+      "windows": { "installMode": "passive" }
+    }
   }
 }

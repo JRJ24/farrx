@@ -1,0 +1,47 @@
+# Builds the signed Windows installer and publishes a GitHub Release (S27).
+# Needs src-tauri/updater.pub committed and two repository Actions secrets:
+# TAURI_SIGNING_PRIVATE_KEY (content of the private key file) and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Run it by hand (Actions -> Release -> Run workflow)
+# after raising the version in package.json.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Release notes shown to users
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm --prefix sidecar ci
+      - run: npm --prefix voice ci
+      - name: Build, sign and prepare latest.json
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NOTES: ${{ inputs.notes }}
+        run: ./scripts/release.ps1 -Repo '${{ github.repository }}' -Notes "$env:NOTES"
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $dir = 'src-tauri/target/release/bundle/nsis'
+          $files = Get-ChildItem $dir -Include "*_${version}_x64-setup.exe", "*_${version}_x64-setup.exe.sig", 'latest.json' -Recurse | ForEach-Object FullName
+          gh release create "v$version" --title "Farrx $version" --notes "$env:NOTES" $files

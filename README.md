@@ -163,7 +163,55 @@ Dictado en español con **Whisper base** (cuantizado, ≈76 MB) que corre **en t
 - **Privacidad (S11)**: la voz nunca contacta a la IA. El texto dictado solo sale hacia la API cuando tú envías el mensaje, y entonces aparece en *Datos enviados* como cualquier mensaje.
 - **Detener** (botón, atajo o cerrar la ventana) cancela una transcripción en curso y mata el proceso de voz.
 - **Micrófono**: WebView2 solo concede el permiso de micrófono a la página de la propia app (`tauri.localhost`; en desarrollo también el servidor local); cualquier otro permiso (cámara, ubicación, notificaciones web, portapapeles…) y el micrófono para otras páginas se **deniegan** (`on_permission_request` en `src-tauri/src/lib.rs`). La CSP no cambia: la grabación usa Web Audio (`ScriptProcessor`), sin scripts `blob:`. Si Windows tiene el micrófono bloqueado, activa *Configuración › Privacidad › Micrófono › Permitir que las aplicaciones de escritorio accedan al micrófono*.
-- **Requisitos**: Node (`FARRX_NODE`, si no `node` del PATH) y `npm --prefix voice install` (la Fase 5 los empaqueta). El script se busca en `FARRX_VOICE_WORKER`, en los recursos de la app y, en desarrollo, en `voice/whisper.mjs`. El modelo vive en `%APPDATA%\com.farrx.app\voice-models`.
+- **Requisitos**: en la app instalada, Node y el script van dentro del instalador (ver *Instalador*). En desarrollo hace falta Node (`FARRX_NODE`, si no `node` del PATH) y `npm --prefix voice install`; el script se busca en los recursos de la app, luego en `FARRX_VOICE_WORKER` y, en desarrollo, en `voice/whisper.mjs`. El modelo vive en `%APPDATA%\com.farrx.app\voice-models`.
+
+## Instalador
+
+El instalador (NSIS, español, **por usuario: no pide administrador**) incluye todo lo que Farrx necesita: `node.exe` (copia del Node 24 instalado en tu PC al compilar; no está en el repositorio), el sidecar del navegador (`playwright-core` solo; usa tu Edge, no descarga navegadores) y el worker de voz con sus dependencias reducidas a win32-x64. Crea un acceso en el menú Inicio. No necesita Node, Rust ni internet para funcionar (la voz y las actualizaciones usan internet solo cuando tú lo pides).
+
+**Compilarlo** (Windows, con los requisitos de arriba y `npm install`, `npm --prefix sidecar install`, `npm --prefix voice install`):
+
+```powershell
+npm run app:build
+```
+
+1. `scripts/prepare-resources.ps1` (idempotente) arma `src-tauri/target/resources-staging/`: `node/` (≈88 MB), `sidecar/` (≈16 MB), `voice/` (≈97 MB).
+2. `tauri build` genera `src-tauri/target/release/bundle/nsis/Farrx_<versión>_x64-setup.exe` (≈58 MB comprimido; ≈218 MB instalado).
+
+Esta compilación local **no** necesita clave de firma de actualizaciones ni genera paquete de actualización (eso es `npm run app:release`, abajo). La primera compilación tarda ~15 min (LTO) y necesita varios GB libres en `C:`.
+
+**Dónde busca Farrx cada pieza** (app instalada): primero la carpeta de recursos (`node\node.exe`, `sidecar\dist\index.js`, `voice\whisper.mjs`); después `FARRX_NODE`, `FARRX_SIDECAR`, `FARRX_VOICE_WORKER`; solo en desarrollo, `node` del PATH y las carpetas del repositorio. La app instalada **nunca** usa el `node` del PATH.
+
+**SmartScreen**: por ahora el instalador **no está firmado** con certificado de código. Windows mostrará «Windows protegió su PC»: pulsa *Más información → Ejecutar de todos modos*. Más adelante puedes comprar un certificado OV y firmar: define la variable de entorno `FARRX_SIGN_COMMAND` antes de compilar (por ejemplo `signtool sign /sha1 <huella> /fd sha256 /tr http://timestamp.digicert.com /td sha256 %1`); se pasa a `bundle.windows.signCommand`. Vacía = sin firmar. (Con OV la reputación de SmartScreen se gana con el tiempo; EV la da al instante.)
+
+**Prueba rápida del instalador**: cierra Farrx y ejecuta `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-install.ps1` (instala en silencio en una carpeta temporal, abre con `--minimized`, comprueba el proceso, lo cierra y desinstala).
+
+**Licencias**: el instalador redistribuye Node.js (licencia MIT; su `LICENSE` va junto a `node.exe`), Playwright (Apache-2.0), onnxruntime (MIT) y `@huggingface/transformers` (Apache-2.0); el modelo Whisper se descarga aparte por el usuario.
+
+## Actualizaciones
+
+Farrx se actualiza desde las **Releases de GitHub** del repositorio público del código. Las actualizaciones van **firmadas** con una clave tuya protegida con contraseña; la app solo instala paquetes que verifica con la clave pública que lleva dentro. Al iniciar (si lo dejas activado) busca y **solo avisa**; instalar siempre requiere tu confirmación en *Configuración → Actualizaciones* (*Buscar actualizaciones* → *Instalar versión X* → *Confirmar e instalar*). Sin conexión, sin versión publicada o sin configurar, muestra un aviso en español y no pasa nada más.
+
+**Configuración única**
+
+1. Pon tu repositorio en `src-tauri/tauri.conf.json` → `plugins.updater.endpoints` (hoy `https://github.com/OWNER/REPO/releases/latest/download/latest.json`; **cambia `OWNER/REPO`**; mientras tenga el marcador, la app dice «no configuradas»).
+2. Genera el par de claves **con contraseña** (una vez):
+   ```powershell
+   npx tauri signer generate -w $env:USERPROFILE\.tauri\farrx-updater.key
+   ```
+3. Copia el contenido del archivo `.pub` generado a `src-tauri/updater.pub` (es la clave **pública**; se sube al repositorio). `scripts/build-app.ps1` la pasa a la compilación.
+
+> ⚠ **Haz copia de seguridad de la clave privada y de su contraseña.** Si las pierdes, las apps ya instaladas **no podrán actualizarse** (no aceptarán paquetes firmados con otra clave) y tendrás que reinstalar a mano. Nunca subas la clave privada al repositorio.
+
+**Publicar una versión**
+
+1. Sube la versión en `package.json` (`tauri.conf.json` la sigue). El script no la cambia.
+2. `npm run app:release -- -Repo OWNER/REPO -Notes "Qué cambió"` (pide la contraseña, o usa `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Falla con un mensaje claro si falta `updater.pub` o la clave privada.
+3. Genera en `src-tauri/target/release/bundle/nsis/`: el instalador, su `.sig` y `latest.json` (`version`, `notes`, `pub_date`, `platforms.windows-x86_64.{signature,url}`), e imprime el comando `gh release create vX.Y.Z …` exacto. **Ejecútalo tú**: el script no publica nada.
+
+Opcional: `.github/workflows/release.yml` hace lo mismo en GitHub (Actions → Release → *Run workflow*) con dos *Actions secrets*, `TAURI_SIGNING_PRIVATE_KEY` y `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; no se ejecuta solo y no está probado.
+
+La instalación de la actualización es «pasiva» (barra de progreso de Windows) y reinicia Farrx; no pide administrador (instalación por usuario).
 
 ## Seguridad
 
@@ -204,6 +252,7 @@ Dictado en español con **Whisper base** (cuantizado, ≈76 MB) que corre **en t
 | Tema | Sistema | Configuración |
 | Atajos | `Control+Alt+Space` (mostrar), `Control+Alt+X` (detener) | Configuración |
 | Iniciar con Windows (minimizado) | Activado | Configuración |
+| Buscar actualizaciones al iniciar | Activado (solo avisa) | Configuración → Actualizaciones |
 | Atajo de voz | `Control+Alt+V` | Configuración → Voz |
 | Enviar automáticamente lo dictado | Desactivado | Configuración → Voz |
 
@@ -217,4 +266,5 @@ Los datos viven en `%APPDATA%\com.farrx.app` (base SQLite y clave cifrada).
 | Navegador (Edge, perfil dedicado), Gmail, Drive, Asana, WhatsApp (solo lectura), conectores MCP/API | 3 — hecha, pendiente de tu aprobación |
 | Rutinas programadas, memoria editable | 4 — hecha, pendiente de tu aprobación |
 | Voz local (Whisper) | 4 — hecha, pendiente de tu aprobación |
-| Control visual (UI Automation, capturas, ratón/teclado), instalador firmado, actualizaciones | 5 |
+| Control visual (UI Automation, capturas, ratón/teclado) | 5 |
+| Instalador (NSIS, sin firmar) y actualizaciones firmadas | 5 — hecho, pendiente de tu aprobación |

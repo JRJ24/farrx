@@ -3,11 +3,12 @@ import { listen } from '@tauri-apps/api/event';
 import {
   AGENT_EVENT,
   VOICE_PROGRESS_EVENT,
+  UPDATE_PROGRESS_EVENT,
   VOICE_TOGGLE_EVENT,
   type CommandName,
   type Commands,
 } from '../shared/commands';
-import type { AgentEvent, VoiceProgress } from '../shared/types';
+import type { AgentEvent, UpdateProgress, VoiceProgress } from '../shared/types';
 import { errorMessage } from './errors';
 
 export { errorMessage };
@@ -50,6 +51,15 @@ export async function onVoiceProgress(listener: (p: VoiceProgress) => void): Pro
 export async function onVoiceToggle(listener: () => void): Promise<() => void> {
   try {
     return await listen(VOICE_TOGGLE_EVENT, () => listener());
+  } catch (e) {
+    throw new Error(errorMessage(e));
+  }
+}
+
+/** Install progress of an update. Resolves to the unlisten function. */
+export async function onUpdateProgress(listener: (p: UpdateProgress) => void): Promise<() => void> {
+  try {
+    return await listen<UpdateProgress>(UPDATE_PROGRESS_EVENT, (e) => listener(e.payload));
   } catch (e) {
     throw new Error(errorMessage(e));
   }

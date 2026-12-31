@@ -37,6 +37,10 @@ const COMMANDS: &[&str] = &[
     "voice_cancel_download",
     "voice_delete_model",
     "voice_transcribe",
+    "updates_status",
+    "updates_set_auto_check",
+    "updates_check",
+    "updates_install",
 ];
 
 fn main() {

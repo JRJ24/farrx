@@ -4,7 +4,8 @@
 //! request at a time and lives inside a Job Object so Stop (S12) kills the whole tree,
 //! Edge included. It never decides permissions: the tools check policy first.
 //!
-//! Node: `FARRX_NODE` or `node` from PATH (Phase 5 bundles `node.exe` as a resource).
+//! Node: the bundled `<resources>/node/node.exe` first, then `FARRX_NODE`; only development
+//! builds fall back to `node` from PATH (an installed app never runs whatever `node` is on PATH).
 
 mod job;
 #[cfg(test)]
@@ -81,9 +82,9 @@ pub fn page_of(v: &Value) -> Option<Page> {
 
 #[derive(Clone)]
 pub struct BridgeConfig {
-    /// Overrides node resolution (default: `FARRX_NODE`, else `node`).
+    /// Overrides node resolution (default: bundled resource, `FARRX_NODE`, `node` in dev only).
     pub node: Option<String>,
-    /// Overrides sidecar resolution (default: `FARRX_SIDECAR`, resources, repo).
+    /// Overrides sidecar resolution (default: resources, `FARRX_SIDECAR`, repo).
     pub sidecar: Option<PathBuf>,
     pub resource_dir: Option<PathBuf>,
     pub profile_dir: PathBuf,
@@ -380,39 +381,26 @@ impl BrowserBridge {
         if let Some(p) = &self.config.sidecar {
             return exists_or_missing(p.clone());
         }
-        if let Ok(p) = std::env::var("FARRX_SIDECAR") {
-            if !p.trim().is_empty() {
-                return exists_or_missing(PathBuf::from(p));
-            }
-        }
-        if let Some(r) = &self.config.resource_dir {
-            let p = r.join("sidecar").join("dist").join("index.js");
-            if p.exists() {
-                return Ok(p);
-            }
-        }
-        // Dev: the repository checkout this binary was built from.
-        exists_or_missing(
+        exists_or_missing(pick_sidecar(
+            std::env::var("FARRX_SIDECAR").ok(),
+            self.config.resource_dir.as_deref(),
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("..")
                 .join("sidecar")
                 .join("dist")
                 .join("index.js"),
-        )
+        ))
     }
 
     fn spawn(&self) -> Result<Conn, BrowserError> {
         let sidecar = self.resolve_sidecar()?;
-        let node = self
-            .config
-            .node
-            .clone()
-            .or_else(|| {
-                std::env::var("FARRX_NODE")
-                    .ok()
-                    .filter(|s| !s.trim().is_empty())
-            })
-            .unwrap_or_else(|| "node".into());
+        let node = resolve_node(
+            self.config.node.clone(),
+            std::env::var("FARRX_NODE").ok(),
+            self.config.resource_dir.as_deref(),
+            !cfg!(debug_assertions),
+        )
+        .map_err(BrowserError::Spawn)?;
         std::fs::create_dir_all(&self.config.profile_dir)
             .and_then(|_| std::fs::create_dir_all(&self.config.downloads_dir))
             .map_err(|e| BrowserError::Spawn(e.to_string()))?;
@@ -433,7 +421,7 @@ impl BrowserBridge {
         let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 BrowserError::Spawn(
-                    "no se encontró Node.js (instálalo o define FARRX_NODE con la ruta de node.exe)"
+                    "no se encontró Node.js (define FARRX_NODE con la ruta de node.exe o reinstala Farrx)"
                         .into(),
                 )
             } else {
@@ -566,6 +554,53 @@ impl Drop for KillOnDrop<'_> {
             }
         }
     }
+}
+
+/// Sidecar script: bundled resource, then `FARRX_SIDECAR`, then the repository checkout (dev).
+pub fn pick_sidecar(
+    env: Option<String>,
+    resource_dir: Option<&Path>,
+    repo_default: PathBuf,
+) -> PathBuf {
+    if let Some(r) = resource_dir {
+        let p = r.join("sidecar").join("dist").join("index.js");
+        if p.exists() {
+            return p;
+        }
+    }
+    match env.filter(|p| !p.trim().is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => repo_default,
+    }
+}
+
+/// Node executable: explicit override (tests), the bundled `<resources>/node/node.exe`, then
+/// `FARRX_NODE`. `node` from PATH only when `production` is false.
+pub fn resolve_node(
+    override_node: Option<String>,
+    env: Option<String>,
+    resource_dir: Option<&Path>,
+    production: bool,
+) -> Result<String, String> {
+    if let Some(n) = override_node {
+        return Ok(n);
+    }
+    if let Some(r) = resource_dir {
+        let p = r.join("node").join("node.exe");
+        if p.exists() {
+            return Ok(p.to_string_lossy().into_owned());
+        }
+    }
+    if let Some(n) = env.filter(|s| !s.trim().is_empty()) {
+        return Ok(n);
+    }
+    if production {
+        return Err(
+            "Falta Node.js dentro de la instalación de Farrx. Reinstala Farrx (o define FARRX_NODE con la ruta de node.exe)."
+                .into(),
+        );
+    }
+    Ok("node".into())
 }
 
 fn exists_or_missing(p: PathBuf) -> Result<PathBuf, BrowserError> {

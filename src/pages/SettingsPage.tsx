@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Section, btnPrimary, btnSecondary, inputCls } from '../components/ui';
 import { ProgressBar, VoiceConsentDialog } from '../components/Dictation';
-import { call } from '../lib/api';
+import { call, onUpdateProgress } from '../lib/api';
 import { useVoiceModel } from '../lib/dictation';
 import { formatMb } from '../lib/voice';
+import { checkMessage, formatNotes, formatUpdateDate, progressMessage, updatePercent } from '../lib/updates';
 import { diffSettings } from '../lib/validation';
-import type { SecretsStatus, Settings, ShortcutStatus, ThemeMode } from '../shared/types';
+import type { SecretsStatus, Settings, ShortcutStatus, ThemeMode, UpdateInfo, UpdateProgress, UpdateStatus } from '../shared/types';
 
 interface Props {
   settings: Settings;
@@ -50,6 +51,72 @@ export function SettingsPage({ settings, onSettings }: Props) {
   const [pinError, setPinError] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginOpened, setLoginOpened] = useState(false);
+
+  const [upd, setUpd] = useState<UpdateStatus | null>(null);
+  const [updInfo, setUpdInfo] = useState<UpdateInfo | null>(null);
+  const [updBusy, setUpdBusy] = useState(false);
+  const [updProgress, setUpdProgress] = useState<UpdateProgress | null>(null);
+  const [updError, setUpdError] = useState<string | null>(null);
+  const [updConfirm, setUpdConfirm] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | undefined;
+    call('updates_status').then(
+      (s) => {
+        if (!alive) return;
+        setUpd(s);
+        if (s.pending) setUpdInfo(s.pending);
+      },
+      (e: unknown) => alive && setUpdError(e instanceof Error ? e.message : String(e)),
+    );
+    onUpdateProgress(setUpdProgress).then(
+      (u) => (alive ? (off = u) : u()),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
+
+  async function checkUpdates() {
+    setUpdBusy(true);
+    setUpdError(null);
+    setUpdConfirm(false);
+    try {
+      setUpdInfo(await call('updates_check'));
+    } catch (e) {
+      setUpdInfo(null);
+      setUpdError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUpdBusy(false);
+    }
+  }
+
+  async function installUpdate(version: string) {
+    setUpdBusy(true);
+    setUpdError(null);
+    setUpdConfirm(false);
+    try {
+      await call('updates_install', { version });
+    } catch (e) {
+      setUpdProgress(null);
+      setUpdError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUpdBusy(false);
+    }
+  }
+
+  async function toggleAutoCheck(enabled: boolean) {
+    setUpdError(null);
+    try {
+      await call('updates_set_auto_check', { enabled });
+      setUpd((s) => (s ? { ...s, autoCheck: enabled } : s));
+    } catch (e) {
+      setUpdError(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -308,6 +375,77 @@ export function SettingsPage({ settings, onSettings }: Props) {
           onDecline={() => setConsent(false)}
         />
       )}
+
+      <Section title="Actualizaciones">
+        <p className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          {upd ? (
+            <>
+              <Badge tone="gray">Versión {upd.currentVersion}</Badge>
+              {!upd.configured && <Badge tone="amber">Actualizaciones no configuradas</Badge>}
+            </>
+          ) : (
+            'Cargando estado…'
+          )}
+        </p>
+        <div className="mb-2 flex gap-2">
+          <button type="button" className={btnSecondary} disabled={updBusy || !upd} onClick={() => void checkUpdates()}>
+            Buscar actualizaciones
+          </button>
+        </div>
+        {updInfo && upd && (
+          <div className="mb-2">
+            <Alert tone={updInfo.available ? 'blue' : 'green'}>{checkMessage(updInfo, upd.currentVersion)}</Alert>
+            {updInfo.available && updInfo.version && (
+              <div className="mt-2 text-sm">
+                {formatUpdateDate(updInfo.date) && <p className="text-xs">Publicada el {formatUpdateDate(updInfo.date)}</p>}
+                {formatNotes(updInfo.notes) && <p className="mt-1 whitespace-pre-wrap text-xs">{formatNotes(updInfo.notes)}</p>}
+                {!updConfirm ? (
+                  <button type="button" className={`${btnPrimary} mt-2`} disabled={updBusy} onClick={() => setUpdConfirm(true)}>
+                    Instalar versión {updInfo.version}
+                  </button>
+                ) : (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-xs">
+                      Se descargará, se verificará su firma y Farrx se reiniciará. Se detendrán las tareas en curso.
+                    </span>
+                    <button type="button" className={btnPrimary} disabled={updBusy} onClick={() => void installUpdate(updInfo.version as string)}>
+                      Confirmar e instalar
+                    </button>
+                    <button type="button" className={btnSecondary} onClick={() => setUpdConfirm(false)}>
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {updProgress && (
+          <div className="mb-2">
+            <p className="mb-1 text-xs" role="status">{progressMessage(updProgress)}</p>
+            {updProgress.phase === 'downloading' && (
+              <div
+                role="progressbar"
+                aria-label="Descarga de la actualización"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={updatePercent(updProgress.received, updProgress.total) ?? undefined}
+                className="h-2 w-full overflow-hidden rounded bg-zinc-200 dark:bg-zinc-700"
+              >
+                <div className="h-full bg-blue-600" style={{ width: `${updatePercent(updProgress.received, updProgress.total) ?? 100}%` }} />
+              </div>
+            )}
+          </div>
+        )}
+        {updError && <div className="mb-2"><Alert>{updError}</Alert></div>}
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={upd?.autoCheck ?? true} disabled={!upd} onChange={(e) => void toggleAutoCheck(e.target.checked)} />
+          Buscar actualizaciones al iniciar
+        </label>
+        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+          Solo avisa: nunca instala sin que lo confirmes. Se aplica al instante.
+        </p>
+      </Section>
 
       <Section title="Atajos globales">
         <Field id="sc-toggle" label="Mostrar/ocultar ventana">

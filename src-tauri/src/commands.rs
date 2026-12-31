@@ -1,4 +1,4 @@
-//! The 37 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
+//! The 41 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
 //! its input and returns `Result<T, String>` with a Spanish message on error.
 
 use std::sync::{Arc, Mutex};
@@ -18,10 +18,11 @@ use crate::secrets::SecretStore;
 use crate::shortcuts;
 use crate::storage::{AuditRepo, ConversationsRepo, MemoryRepo, SettingsRepo};
 use crate::types::*;
+use crate::updater::{UpdateInfo, UpdateStatus, UpdaterState};
 use crate::validation::*;
 use crate::voice::service::{VoiceProgress, VoiceService, VoiceStatus, PROGRESS_EVENT};
 
-pub const COMMANDS: [&str; 37] = [
+pub const COMMANDS: [&str; 41] = [
     "chat_send",
     "chat_list_conversations",
     "chat_get_messages",
@@ -59,6 +60,10 @@ pub const COMMANDS: [&str; 37] = [
     "voice_cancel_download",
     "voice_delete_model",
     "voice_transcribe",
+    "updates_status",
+    "updates_set_auto_check",
+    "updates_check",
+    "updates_install",
 ];
 
 pub struct AppState {
@@ -468,6 +473,40 @@ pub fn voice_delete_model(state: State<'_, AppState>) -> Result<(), String> {
 pub async fn voice_transcribe(state: State<'_, AppState>, audio: String) -> Result<String, String> {
     let voice = state.voice.clone();
     voice.transcribe(&audio).await
+}
+
+// ---------- updates (S27) ----------
+// Check and install run in Rust: the webview gets no updater or process permission.
+
+#[tauri::command]
+pub fn updates_status(
+    app: AppHandle,
+    state: State<'_, UpdaterState>,
+) -> Result<UpdateStatus, String> {
+    Ok(state.status(&app))
+}
+
+#[tauri::command]
+pub fn updates_set_auto_check(state: State<'_, UpdaterState>, enabled: bool) -> Result<(), String> {
+    state.set_auto_check(enabled)
+}
+
+#[tauri::command]
+pub async fn updates_check(
+    app: AppHandle,
+    state: State<'_, UpdaterState>,
+) -> Result<UpdateInfo, String> {
+    state.check(&app).await
+}
+
+/// Only after the user accepted that exact `version`. Progress: event `updates-progress`.
+#[tauri::command]
+pub async fn updates_install(
+    app: AppHandle,
+    state: State<'_, UpdaterState>,
+    version: String,
+) -> Result<(), String> {
+    state.install(&app, &version).await
 }
 
 #[cfg(test)]
