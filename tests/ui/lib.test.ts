@@ -42,8 +42,9 @@ describe('diffSettings', () => {
 
 describe('format and theme', () => {
   it('formats egress notice', () => {
-    expect(formatEgress({ textBytes: 2048, imageCount: 2 })).toBe('Enviado a Claude: 2,0 KB de texto, 2 imágenes');
-    expect(formatEgress({ textBytes: 20480, imageCount: 1 })).toBe('Enviado a Claude: 20 KB de texto, 1 imagen');
+    const e = { provider: 'anthropic', model: 'claude-sonnet-5-6' };
+    expect(formatEgress({ ...e, textBytes: 2048, imageCount: 2 })).toBe('Enviado a Anthropic (claude-sonnet-5-6): 2,0 KB de texto, 2 imágenes');
+    expect(formatEgress({ ...e, textBytes: 20480, imageCount: 1 })).toBe('Enviado a Anthropic (claude-sonnet-5-6): 20 KB de texto, 1 imagen');
     expect(formatKb(0)).toBe('0,0');
   });
   it('resolves dark mode', () => {

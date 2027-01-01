@@ -4,7 +4,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::types::SecretsStatus;
+use crate::llm::presets::{preset, Preset};
+use crate::types::{LlmKeysStatus, SecretsStatus};
 
 const FILE_NAME: &str = "api-key.bin";
 /// Binds the blob to this app: another program using DPAPI cannot decrypt it casually.
@@ -107,6 +108,69 @@ impl SecretStore {
         let blob = fs::read(self.named_file(name).ok()?).ok()?;
         let plain = dpapi::unprotect(&blob, &Self::named_entropy(name)).ok()?;
         String::from_utf8(plain).ok()
+    }
+
+    // ----------------------------------------------------- AI provider keys (S28, S9)
+
+    fn key_preset(provider: &str) -> Result<&'static Preset, String> {
+        let p = preset(provider).ok_or("Proveedor de IA no válido.")?;
+        if !p.needs_key && p.id != "custom" {
+            return Err(format!("{} no usa clave de API.", p.name));
+        }
+        Ok(p)
+    }
+
+    /// Anthropic keeps using the original key file (so keys saved before v0.2 keep working);
+    /// every other provider has its own named secret.
+    fn llm_secret_name(provider: &str) -> String {
+        format!("llm.{provider}.apiKey")
+    }
+
+    pub fn set_llm_key(&self, provider: &str, key: &str) -> Result<(), String> {
+        Self::key_preset(provider)?;
+        if provider == "anthropic" {
+            self.set_api_key(key)
+        } else {
+            self.set_named(&Self::llm_secret_name(provider), key)
+        }
+    }
+
+    pub fn clear_llm_key(&self, provider: &str) -> Result<(), String> {
+        Self::key_preset(provider)?;
+        if provider == "anthropic" {
+            self.clear_api_key()
+        } else {
+            self.clear_named(&Self::llm_secret_name(provider))
+        }
+    }
+
+    pub fn has_llm_key(&self, provider: &str) -> bool {
+        if provider == "anthropic" {
+            self.file().is_file()
+        } else {
+            self.has_named(&Self::llm_secret_name(provider))
+        }
+    }
+
+    /// Internal use only (the LLM provider). Never expose through a command.
+    pub fn llm_key(&self, provider: &str) -> Option<String> {
+        if provider == "anthropic" {
+            self.api_key()
+        } else {
+            self.get_named(&Self::llm_secret_name(provider))
+        }
+    }
+
+    /// Which providers have a key. Never contains the keys themselves.
+    pub fn llm_keys_status(&self) -> LlmKeysStatus {
+        LlmKeysStatus {
+            encryption_available: Self::encryption_available(),
+            configured: crate::llm::presets::PRESETS
+                .iter()
+                .filter(|p| p.needs_key || p.id == "custom")
+                .map(|p| (p.id.to_string(), self.has_llm_key(p.id)))
+                .collect(),
+        }
     }
 
     /// Internal use only (the LLM provider). Never expose through a command.
@@ -291,6 +355,75 @@ mod tests {
         store.clear_named("connector.a.apiKey").unwrap();
         assert_eq!(store.get_named("connector.a.apiKey"), None);
         assert!(store.has_named("connector.b.apiKey"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn llm_keys_are_only_for_providers_that_use_one() {
+        let dir = temp_dir();
+        let store = SecretStore::new(dir.clone());
+        for bad in ["", "nope", "ollama", "lmstudio", "../x"] {
+            assert!(
+                store.set_llm_key(bad, "sk-test-0123456789").is_err(),
+                "{bad}"
+            );
+            assert!(store.clear_llm_key(bad).is_err(), "{bad}");
+            assert!(!store.has_llm_key(bad));
+            assert_eq!(store.llm_key(bad), None);
+        }
+        let st = store.llm_keys_status();
+        assert_eq!(st.encryption_available, cfg!(windows));
+        let ids: Vec<&str> = st.configured.keys().map(String::as_str).collect();
+        assert!(ids.contains(&"openai") && ids.contains(&"custom") && ids.contains(&"anthropic"));
+        assert!(!ids.contains(&"ollama") && !ids.contains(&"lmstudio"));
+        assert!(st.configured.values().all(|v| !v));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn each_provider_has_its_own_encrypted_key_and_anthropic_reuses_the_legacy_file() {
+        let dir = temp_dir();
+        let store = SecretStore::new(dir.clone());
+        // A key saved by an earlier version keeps working for Anthropic.
+        store.set_api_key("sk-ant-legacy-AAAAAAAAAAAAAAAA").unwrap();
+        assert!(store.has_llm_key("anthropic"));
+        assert_eq!(
+            store.llm_key("anthropic").as_deref(),
+            Some("sk-ant-legacy-AAAAAAAAAAAAAAAA")
+        );
+        store
+            .set_llm_key("openai", "sk-oai-BBBBBBBBBBBBBBBB")
+            .unwrap();
+        store
+            .set_llm_key("gemini", "AIza-CCCCCCCCCCCCCCCC")
+            .unwrap();
+        assert_eq!(
+            store.llm_key("openai").as_deref(),
+            Some("sk-oai-BBBBBBBBBBBBBBBB")
+        );
+        assert_eq!(
+            store.llm_key("gemini").as_deref(),
+            Some("AIza-CCCCCCCCCCCCCCCC")
+        );
+        assert_eq!(store.llm_key("groq"), None);
+        for f in fs::read_dir(&dir).unwrap() {
+            let raw = fs::read(f.unwrap().path()).unwrap();
+            let t = String::from_utf8_lossy(&raw);
+            assert!(!t.contains("BBBBBBBB") && !t.contains("CCCCCCCC") && !t.contains("AAAAAAAA"));
+        }
+        let st = store.llm_keys_status();
+        assert!(st.configured["openai"]);
+        assert!(st.configured["anthropic"]);
+        assert!(!st.configured["groq"]);
+        assert!(!serde_json::to_string(&st).unwrap().contains("BBBBBBBB"));
+        store.clear_llm_key("openai").unwrap();
+        store.clear_llm_key("openai").unwrap();
+        assert!(!store.has_llm_key("openai"));
+        assert!(store.has_llm_key("gemini"));
+        store.clear_llm_key("anthropic").unwrap();
+        assert!(!store.status().api_key_configured);
         let _ = fs::remove_dir_all(dir);
     }
 

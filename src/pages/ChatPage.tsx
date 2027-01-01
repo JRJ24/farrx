@@ -6,6 +6,7 @@ import { call } from '../lib/api';
 import { useDictation } from '../lib/dictation';
 import { isRunning, statusLabel, type ChatState, type ToolStatus } from '../lib/chat-state';
 import { formatEgress, formatUsd } from '../lib/format';
+import { keyIsMissing, providerName } from '../lib/providers';
 import type { AgentEvent, ChatMessageView, ConversationSummary, PlanStepStatus } from '../shared/types';
 
 interface Props {
@@ -38,7 +39,7 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
   const [showList, setShowList] = useState(false);
   const [input, setInput] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [apiKey, setApiKey] = useState<boolean | null>(null);
+  const [missingKeyFor, setMissingKeyFor] = useState<string | null>(null);
   const [settledTask, setSettledTask] = useState<string | null>(null);
   const [autoSend, setAutoSend] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -67,9 +68,9 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
       (s) => setAutoSend(s.voiceAutoSend),
       () => undefined,
     );
-    call('secrets_status').then(
-      (s) => setApiKey(s.apiKeyConfigured),
-      () => setApiKey(null),
+    Promise.all([call('settings_get'), call('llm_providers'), call('llm_key_status')]).then(
+      ([s, presets, keys]) => setMissingKeyFor(keyIsMissing(s.provider, presets, keys) ? providerName(s.provider) : null),
+      () => setMissingKeyFor(null),
     );
   }, [active, loadConversations]);
 
@@ -191,10 +192,10 @@ export function ChatPage({ chat, dispatch, active, onNavigate }: Props) {
         </ul>
       )}
 
-      {apiKey === false && (
+      {missingKeyFor !== null && (
         <div className="px-3 pt-2">
           <Alert tone="amber">
-            Falta la clave de API de Claude.{' '}
+            Falta la clave de API de {missingKeyFor}.{' '}
             <button type="button" className="font-semibold underline" onClick={() => onNavigate('settings')}>
               Ir a Configuración
             </button>

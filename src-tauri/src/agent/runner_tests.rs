@@ -917,3 +917,267 @@ async fn a_rejected_screenshot_sends_no_image() {
     let reqs = h.provider.requests.lock().unwrap();
     assert_eq!(images_in(&reqs[1]), 0);
 }
+
+// ---------------------------------------------------------------- providers, prices, vision (T20, S28)
+
+fn usage_events(h: &Harness) -> Vec<f64> {
+    h.emitter
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            AgentEvent::Usage { cost_usd, .. } => Some(cost_usd),
+            _ => None,
+        })
+        .collect()
+}
+
+fn heavy_step() -> Step {
+    with_usage(
+        tool_step("plan_set", json!({"steps": ["a"]})),
+        LlmUsage {
+            input_tokens: 1000,
+            output_tokens: 10_000,
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn the_cost_limit_uses_the_users_price_for_the_model() {
+    let h = Harness::new(FakeProvider::repeating(heavy_step()), vec![]);
+    h.settings
+        .update(json!({"maxCostUsd": 0.5, "maxSteps": 3,
+            "modelPrices": {"claude-sonnet-5-6": {"inputPerMTok": 1000.0, "outputPerMTok": 1000.0}}}))
+        .unwrap();
+    let (status, msg) = h.run("x").await;
+    assert_eq!(status, TaskStatus::LimitReached);
+    assert!(msg.contains("gasto"), "{msg}");
+    assert_eq!(h.provider.calls(), 1);
+    // 11 000 tokens at US$1000 per million.
+    assert!((usage_events(&h)[0] - 11.0).abs() < 1e-9);
+
+    // A free price lets the task run until the step limit instead.
+    let h = Harness::new(FakeProvider::repeating(heavy_step()), vec![]);
+    h.settings
+        .update(json!({"maxCostUsd": 0.05, "maxSteps": 3,
+            "modelPrices": {"claude-sonnet-5-6": {"inputPerMTok": 0.0, "outputPerMTok": 0.0}}}))
+        .unwrap();
+    let (status, msg) = h.run("x").await;
+    assert_eq!(status, TaskStatus::LimitReached);
+    assert!(msg.contains("pasos"), "{msg}");
+    assert_eq!(h.provider.calls(), 3);
+}
+
+#[tokio::test]
+async fn a_model_with_no_known_price_is_charged_the_conservative_default() {
+    let h = Harness::new(FakeProvider::repeating(heavy_step()), vec![]);
+    h.settings
+        .update(json!({"model": "modelo-raro", "maxCostUsd": 0.5}))
+        .unwrap();
+    let (status, msg) = h.run("x").await;
+    assert_eq!(status, TaskStatus::LimitReached);
+    assert!(msg.contains("gasto"), "{msg}");
+    assert_eq!(h.provider.calls(), 1);
+    // 1000 in at US$15 + 10 000 out at US$75 per million.
+    assert!((usage_events(&h)[0] - 0.765).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn local_providers_cost_nothing_so_only_the_step_limit_applies() {
+    let provider = FakeProvider::repeating(heavy_step());
+    provider.set_local(true);
+    let h = Harness::new(provider, vec![]);
+    h.settings
+        .update(json!({"model": "llama3.2", "maxCostUsd": 0.01, "maxSteps": 3}))
+        .unwrap();
+    let (status, msg) = h.run("x").await;
+    assert_eq!(status, TaskStatus::LimitReached);
+    assert!(msg.contains("pasos"), "{msg}");
+    assert!(usage_events(&h).iter().all(|c| *c == 0.0));
+}
+
+#[tokio::test]
+async fn estimated_usage_is_charged_and_noted_in_the_audit_log() {
+    let est = with_usage(
+        text_step("hola"),
+        LlmUsage {
+            input_tokens: 10,
+            output_tokens: 5,
+            estimated: true,
+            ..Default::default()
+        },
+    );
+    let h = Harness::new(FakeProvider::new(vec![est]), vec![]);
+    let (status, _) = h.run("x").await;
+    assert_eq!(status, TaskStatus::Completed);
+    assert!(usage_events(&h)[0] > 0.0);
+    assert!(h
+        .audit
+        .list(100, 0)
+        .unwrap()
+        .iter()
+        .any(|e| e.action == "Uso estimado"));
+}
+
+#[tokio::test]
+async fn egress_names_the_real_destination_and_says_when_it_stays_on_this_pc() {
+    let h = Harness::new(FakeProvider::new(vec![text_step("a")]), vec![]);
+    h.run("x").await;
+    let e = h.audit.list_egress(10, 0).unwrap();
+    assert_eq!(e[0].provider, "fake");
+    assert!(
+        e[0].summary
+            .starts_with("Se envía a fake (claude-sonnet-5-6):"),
+        "{}",
+        e[0].summary
+    );
+
+    let provider = FakeProvider::new(vec![text_step("a")]);
+    provider.set_local(true);
+    let h = Harness::new(provider, vec![]);
+    h.settings.update(json!({"model": "llama3.2"})).unwrap();
+    h.run("x").await;
+    let e = h.audit.list_egress(10, 0).unwrap();
+    assert!(
+        e[0].summary
+            .starts_with("Se procesa en este PC con fake (llama3.2):"),
+        "{}",
+        e[0].summary
+    );
+}
+
+#[tokio::test]
+async fn screen_capture_is_refused_for_a_model_without_vision() {
+    let provider = FakeProvider::new(vec![
+        tool_step("screen_capture", json!({})),
+        text_step("ok"),
+    ]);
+    provider.set_vision(Some(false));
+    let h = Harness::new(provider, vec![Arc::new(ShotTool)]);
+    h.settings
+        .update(json!({"allowedApps": ["notepad.exe"], "modifyMode": "auto", "confirmScreenshots": false}))
+        .unwrap();
+    h.auto_respond(true);
+    let (status, _) = h.run("mira").await;
+    assert_eq!(status, TaskStatus::Completed);
+    let reqs = h.provider.requests.lock().unwrap();
+    assert_eq!(images_in(&reqs[1]), 0);
+    let result = reqs[1]
+        .messages
+        .last()
+        .unwrap()
+        .content
+        .iter()
+        .find_map(|b| match b {
+            LlmContentBlock::ToolResult {
+                content, is_error, ..
+            } => Some((content.clone(), *is_error)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(result.1);
+    assert!(
+        result.0.contains("no admite imágenes") && result.0.contains("modelo con visión"),
+        "{}",
+        result.0
+    );
+    drop(reqs);
+    // The capture never ran: nothing was confirmed, nothing left the PC as an image.
+    assert!(h
+        .tool_audit()
+        .iter()
+        .all(|e| e.outcome.as_deref() != Some("started")));
+    assert!(h
+        .audit
+        .list_egress(10, 0)
+        .unwrap()
+        .iter()
+        .all(|e| e.image_count == 0));
+}
+
+#[tokio::test]
+async fn a_full_tool_call_round_trip_runs_against_a_local_openai_compatible_server() {
+    use crate::llm::openai::{OpenAiConfig, OpenAiProvider};
+    use crate::llm::testing::*;
+
+    let srv = FakeServer::start(vec![
+        sse(
+            200,
+            &tool_call_chunks("call_9", "plan_set", r#"{"steps":["leer","responder"]}"#),
+        ),
+        sse(200, &text_chunks("Listo, hecho.")),
+    ])
+    .await;
+    let provider = OpenAiProvider::with_backoff(
+        OpenAiConfig {
+            id: "custom".into(),
+            label: "Personalizado".into(),
+            base_url: srv.url.clone(),
+            max_tokens_field: "max_tokens",
+            short_ids: false,
+            local: false,
+            needs_key: true,
+        },
+        Arc::new(|| Some("sk-test-TOPSECRETKEY".to_string())),
+        [Duration::from_millis(5); 2],
+    );
+    let h = Harness::new_with_provider(Arc::new(provider), vec![]);
+    h.settings
+        .update(json!({"model": "mi-modelo", "maxCostUsd": 5.0}))
+        .unwrap();
+    let (status, _) = h.run("haz un plan").await;
+    assert_eq!(status, TaskStatus::Completed);
+
+    // Request 1 offers the tools; request 2 carries the assistant tool call and its result.
+    let posts = srv.posts();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[0]["model"], "mi-modelo");
+    assert!(posts[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["function"]["name"] == "plan_set"));
+    let msgs = posts[1]["messages"].as_array().unwrap();
+    let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
+    assert_eq!(roles, ["system", "user", "assistant", "tool"]);
+    assert_eq!(msgs[2]["tool_calls"][0]["id"], "call_9");
+    assert_eq!(msgs[3]["tool_call_id"], "call_9");
+
+    // The text streamed to the UI and the cost came from the usage chunks (table-less model => default).
+    let streamed: String = h
+        .emitter
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            AgentEvent::TextDelta { delta, .. } => Some(delta),
+            _ => None,
+        })
+        .collect();
+    assert!(streamed.contains("Listo, hecho."));
+    let costs = usage_events(&h);
+    assert_eq!(costs.len(), 2);
+    assert!(costs[1] > costs[0] && costs[0] > 0.0);
+
+    // S9/S11: the key is in the request headers only; nowhere the user or the log can see.
+    assert!(srv.recorded()[0].headers.contains("sk-test-TOPSECRETKEY"));
+    let mut dump = String::new();
+    for e in h.audit.list(500, 0).unwrap() {
+        dump.push_str(&format!("{e:?}"));
+    }
+    for e in h.audit.list_egress(50, 0).unwrap() {
+        dump.push_str(&format!("{e:?}"));
+    }
+    dump.push_str(&format!("{:?}", h.emitter.events()));
+    dump.push_str(&serde_json::to_string(&h.settings.get()).unwrap());
+    let started = h.emitter.events().into_iter().find_map(|e| match e {
+        AgentEvent::TaskStarted {
+            conversation_id, ..
+        } => Some(conversation_id),
+        _ => None,
+    });
+    dump.push_str(&format!(
+        "{:?}",
+        h.conversations.history(&started.unwrap(), 60).unwrap()
+    ));
+    assert!(!dump.contains("TOPSECRETKEY"), "the key leaked");
+}

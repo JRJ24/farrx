@@ -96,6 +96,8 @@ pub struct LlmUsage {
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    /// True when the provider sent no usage and the numbers are a local estimate (S28).
+    pub estimated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

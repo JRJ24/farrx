@@ -57,6 +57,36 @@ pub fn validate_page(limit: i64, offset: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// A key for any AI provider: shorter keys exist outside Anthropic, so the floor is lower.
+/// The message never repeats the key.
+pub fn validate_llm_key(key: &str) -> Result<String, String> {
+    let k = key.trim();
+    let n = k.chars().count();
+    if !(8..=500).contains(&n) {
+        return Err("La clave de API debe tener entre 8 y 500 caracteres.".into());
+    }
+    if k.chars().any(char::is_whitespace) {
+        return Err("La clave de API no puede contener espacios.".into());
+    }
+    Ok(k.to_string())
+}
+
+/// A provider id sent by the UI: must be one of the known presets.
+pub fn validate_provider_id(id: &str) -> Result<String, String> {
+    let id = id.trim();
+    crate::llm::presets::preset(id)
+        .map(|p| p.id.to_string())
+        .ok_or_else(|| "Proveedor de IA no válido.".to_string())
+}
+
+pub fn validate_model_name(model: &str) -> Result<String, String> {
+    let m = model.trim();
+    if m.is_empty() || m.chars().count() > 100 || m.chars().any(char::is_control) {
+        return Err("El nombre del modelo debe tener entre 1 y 100 caracteres.".into());
+    }
+    Ok(m.to_string())
+}
+
 pub fn validate_api_key(key: &str) -> Result<String, String> {
     let k = key.trim();
     let n = k.chars().count();
@@ -112,6 +142,26 @@ pub fn validate_history_limit(limit: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn llm_keys_provider_ids_and_model_names_are_validated() {
+        assert_eq!(
+            validate_llm_key("  sk-test-12345678 ").unwrap(),
+            "sk-test-12345678"
+        );
+        for bad in ["", "short", "con espacio 12345678", &"x".repeat(501)] {
+            let e = validate_llm_key(bad).unwrap_err();
+            assert!(!e.contains("espacio 1234"), "{e}");
+        }
+        assert_eq!(validate_provider_id(" openai ").unwrap(), "openai");
+        assert!(validate_provider_id("OpenAI").is_err());
+        assert!(validate_provider_id("../x").is_err());
+        assert_eq!(validate_model_name(" gpt-4.1 ").unwrap(), "gpt-4.1");
+        assert!(validate_model_name("").is_err());
+        assert!(validate_model_name(&"m".repeat(101)).is_err());
+        assert!(validate_model_name("a\nb").is_err());
+        assert!(validate_model_name("a\u{0}b").is_err());
+    }
 
     #[test]
     fn audio_is_base64_non_empty_and_capped_at_4_mb() {

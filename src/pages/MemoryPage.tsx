@@ -63,7 +63,7 @@ export function MemoryPage() {
     <div className="h-full overflow-y-auto p-4">
       <h1 className="mb-2 text-base font-semibold">Memoria</h1>
       <div className="mb-3"><Alert tone="blue">
-        Aquí ves, editas y borras lo que Farrx recuerda de ti. Se guarda solo en este PC, pero cada tarea envía estas preferencias a la IA (Claude) para que las tenga en cuenta.
+        Aquí ves, editas y borras lo que Farrx recuerda de ti. Se guarda solo en este PC, pero cada tarea envía estas preferencias al proveedor de IA que elegiste para que las tenga en cuenta.
         Nunca guardes contraseñas, claves de API ni números de tarjeta: Farrx los rechaza.
       </Alert></div>
 

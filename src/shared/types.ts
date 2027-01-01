@@ -18,8 +18,27 @@ export interface AllowedDomain {
   readOnly: boolean;
 }
 
+/** USD per million tokens. */
+export interface ModelPrice {
+  inputPerMTok: number;
+  outputPerMTok: number;
+}
+
+/** Where the price used for the spending limit came from. */
+export type PriceSource = 'override' | 'live' | 'table' | 'default' | 'local';
+
+export interface PriceView extends ModelPrice {
+  source: PriceSource;
+}
+
 export interface Settings {
+  /** Id of the AI provider preset (see `llm_providers`). */
+  provider: string;
   model: string;
+  /** Only used by the Personalizado provider. */
+  baseUrl: string;
+  /** Prices the user set per model; they win over every other source. */
+  modelPrices: Record<string, ModelPrice>;
   maxSteps: number;
   maxCostUsd: number;
   modifyMode: ModifyMode;
@@ -124,6 +143,40 @@ export type AgentEvent =
 export interface SecretsStatus {
   apiKeyConfigured: boolean;
   encryptionAvailable: boolean;
+}
+
+export interface ProviderPreset {
+  id: string;
+  name: string;
+  /** Empty for Anthropic (fixed) and Personalizado. */
+  baseUrl: string;
+  needsKey: boolean;
+  /** Runs on this PC: nothing leaves it and it costs nothing. */
+  local: boolean;
+  docsUrl: string;
+  suggestedModel: string;
+}
+
+/** Which providers have a key saved. The keys themselves are never returned. */
+export interface LlmKeysStatus {
+  encryptionAvailable: boolean;
+  configured: Record<string, boolean>;
+}
+
+export interface ModelView {
+  id: string;
+  name: string | null;
+  /** null = unknown. */
+  vision: boolean | null;
+  price: PriceView;
+}
+
+export interface LlmTestResult {
+  /** The model called the dummy tool. */
+  toolCalling: boolean;
+  vision: boolean | null;
+  message: string;
+  price: PriceView;
 }
 
 export interface ShortcutStatus {

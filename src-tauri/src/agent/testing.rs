@@ -97,6 +97,9 @@ pub struct FakeProvider {
     pub calls: AtomicUsize,
     pub requests: Mutex<Vec<LlmRequest>>,
     pub started: Arc<Notify>,
+    /// What `supports_images` answers (None = unknown).
+    pub vision: Mutex<Option<bool>>,
+    pub local: std::sync::atomic::AtomicBool,
 }
 
 impl FakeProvider {
@@ -107,6 +110,8 @@ impl FakeProvider {
             calls: AtomicUsize::new(0),
             requests: Mutex::default(),
             started: Arc::new(Notify::new()),
+            vision: Mutex::new(None),
+            local: Default::default(),
         })
     }
 
@@ -118,17 +123,35 @@ impl FakeProvider {
             calls: AtomicUsize::new(0),
             requests: Mutex::default(),
             started: Arc::new(Notify::new()),
+            vision: Mutex::new(None),
+            local: Default::default(),
         })
     }
 
     pub fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
+
+    pub fn set_vision(&self, v: Option<bool>) {
+        *self.vision.lock().unwrap() = v;
+    }
+
+    pub fn set_local(&self, v: bool) {
+        self.local.store(v, Ordering::SeqCst);
+    }
 }
 
 impl LlmProvider for FakeProvider {
     fn id(&self) -> &str {
         "fake"
+    }
+
+    fn is_local(&self) -> bool {
+        self.local.load(Ordering::SeqCst)
+    }
+
+    fn supports_images(&self, _model: &str) -> Option<bool> {
+        *self.vision.lock().unwrap()
     }
 
     fn stream<'a>(
@@ -283,6 +306,29 @@ impl Harness {
         extra_tools: Vec<Arc<dyn Tool>>,
         confirm_timeout: Duration,
     ) -> Self {
+        Self::build(provider.clone(), provider, extra_tools, confirm_timeout)
+    }
+
+    /// Runs the real `provider` (e.g. an HTTP one against a local fake server); the harness's
+    /// `provider` field is an unused fake.
+    pub fn new_with_provider(
+        provider: Arc<dyn LlmProvider>,
+        extra_tools: Vec<Arc<dyn Tool>>,
+    ) -> Self {
+        Self::build(
+            provider,
+            FakeProvider::new(vec![]),
+            extra_tools,
+            Duration::from_secs(30),
+        )
+    }
+
+    fn build(
+        deps_provider: Arc<dyn LlmProvider>,
+        provider: Arc<FakeProvider>,
+        extra_tools: Vec<Arc<dyn Tool>>,
+        confirm_timeout: Duration,
+    ) -> Self {
         let db = open_memory().unwrap();
         let emitter = Arc::new(CollectingEmitter::default());
         let em: Arc<dyn Emitter> = emitter.clone();
@@ -305,7 +351,7 @@ impl Harness {
         let memories = MemoryRepo::new(db.clone());
         let conversations = ConversationsRepo::new(db);
         let runner = AgentRunner::new(RunnerDeps {
-            provider: provider.clone(),
+            provider: deps_provider,
             registry: Arc::new(registry),
             broker: broker.clone(),
             emitter: em,

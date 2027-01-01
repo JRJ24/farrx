@@ -1,4 +1,4 @@
-//! The 41 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
+//! The 48 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
 //! its input and returns `Result<T, String>` with a Spanish message on error.
 
 use std::sync::{Arc, Mutex};
@@ -12,6 +12,8 @@ use crate::agent::AgentRunner;
 use crate::browser::BrowserBridge;
 use crate::confirm::ConfirmationBroker;
 use crate::connectors::{ConnectorInput, ConnectorManager, ConnectorView, ToolView};
+use crate::llm::configured::{ConfiguredProvider, ModelView, PriceView, TestResult};
+use crate::llm::presets::{self, PresetView};
 use crate::routines::scheduler::RunNowResult;
 use crate::routines::{RoutineInput, RoutineService, Scheduler};
 use crate::secrets::SecretStore;
@@ -22,7 +24,7 @@ use crate::updater::{UpdateInfo, UpdateStatus, UpdaterState};
 use crate::validation::*;
 use crate::voice::service::{VoiceProgress, VoiceService, VoiceStatus, PROGRESS_EVENT};
 
-pub const COMMANDS: [&str; 41] = [
+pub const COMMANDS: [&str; 48] = [
     "chat_send",
     "chat_list_conversations",
     "chat_get_messages",
@@ -36,6 +38,13 @@ pub const COMMANDS: [&str; 41] = [
     "secrets_status",
     "secrets_set_api_key",
     "secrets_clear_api_key",
+    "llm_providers",
+    "llm_key_status",
+    "llm_set_key",
+    "llm_clear_key",
+    "llm_list_models",
+    "llm_test",
+    "llm_price",
     "app_shortcut_status",
     "window_set_pinned",
     "dialog_pick_folder",
@@ -73,6 +82,7 @@ pub struct AppState {
     pub audit: AuditRepo,
     pub conversations: ConversationsRepo,
     pub secrets: Arc<SecretStore>,
+    pub llm: Arc<ConfiguredProvider>,
     pub browser: Arc<BrowserBridge>,
     pub connectors: Arc<ConnectorManager>,
     pub routines: RoutineService,
@@ -201,6 +211,12 @@ pub fn settings_update(
     patch: Value,
 ) -> Result<Settings, String> {
     let before = state.settings.get();
+    if state.runner.is_running() && changes_model_target(&before, &patch) {
+        return Err(
+            "No se puede cambiar el proveedor ni el modelo mientras hay una tarea en curso. Espera a que termine o pulsa Detener."
+                .into(),
+        );
+    }
     let updated = state.settings.update(patch).map_err(|e| e.to_string())?;
     if updated.start_with_windows != before.start_with_windows {
         // The system entry must follow the setting; if it cannot, the setting goes back.
@@ -240,6 +256,85 @@ pub fn secrets_set_api_key(
 pub fn secrets_clear_api_key(state: State<'_, AppState>) -> Result<SecretsStatus, String> {
     state.secrets.clear_api_key()?;
     Ok(state.secrets.status())
+}
+
+#[tauri::command]
+pub fn llm_providers() -> Result<Vec<PresetView>, String> {
+    Ok(presets::views())
+}
+
+#[tauri::command]
+pub fn llm_key_status(state: State<'_, AppState>) -> Result<LlmKeysStatus, String> {
+    Ok(state.secrets.llm_keys_status())
+}
+
+/// Write-only: the key is validated, encrypted and never returned.
+#[tauri::command]
+pub fn llm_set_key(
+    state: State<'_, AppState>,
+    provider: String,
+    key: String,
+) -> Result<LlmKeysStatus, String> {
+    let provider = validate_provider_id(&provider)?;
+    let key = validate_llm_key(&key)?;
+    state.secrets.set_llm_key(&provider, &key)?;
+    Ok(state.secrets.llm_keys_status())
+}
+
+#[tauri::command]
+pub fn llm_clear_key(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<LlmKeysStatus, String> {
+    let provider = validate_provider_id(&provider)?;
+    state.secrets.clear_llm_key(&provider)?;
+    Ok(state.secrets.llm_keys_status())
+}
+
+/// `base_url` is only read for Personalizado (validated: https, or http on localhost).
+#[tauri::command]
+pub async fn llm_list_models(
+    state: State<'_, AppState>,
+    provider: String,
+    base_url: Option<String>,
+) -> Result<Vec<ModelView>, String> {
+    let provider = validate_provider_id(&provider)?;
+    state.llm.list_models(&provider, base_url.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn llm_test(
+    state: State<'_, AppState>,
+    provider: String,
+    model: String,
+    base_url: Option<String>,
+) -> Result<TestResult, String> {
+    let provider = validate_provider_id(&provider)?;
+    let model = validate_model_name(&model)?;
+    state.llm.test(&provider, &model, base_url.as_deref()).await
+}
+
+/// The price the spending limit uses for `model` (with the user's saved price, if any).
+#[tauri::command]
+pub fn llm_price(
+    state: State<'_, AppState>,
+    provider: String,
+    model: String,
+) -> Result<PriceView, String> {
+    let provider = validate_provider_id(&provider)?;
+    let model = validate_model_name(&model)?;
+    Ok(state.llm.price_info_for(&provider, &model))
+}
+
+/// True when `patch` would change what the next LLM call goes to.
+pub(crate) fn changes_model_target(current: &Settings, patch: &Value) -> bool {
+    let Some(obj) = patch.as_object() else {
+        return false;
+    };
+    let now = serde_json::to_value(current).unwrap_or(Value::Null);
+    ["provider", "model", "baseUrl"]
+        .iter()
+        .any(|k| obj.get(*k).is_some_and(|v| now.get(*k) != Some(v)))
 }
 
 #[tauri::command]
@@ -531,5 +626,24 @@ mod tests {
             );
         }
         assert_eq!(block.matches("  '").count(), COMMANDS.len());
+    }
+
+    #[test]
+    fn only_changes_to_provider_model_or_base_url_are_blocked_during_a_task() {
+        use serde_json::json;
+        let s = crate::storage::settings::default_settings();
+        assert!(changes_model_target(&s, &json!({"provider": "openai"})));
+        assert!(changes_model_target(&s, &json!({"model": "otro"})));
+        assert!(changes_model_target(
+            &s,
+            &json!({"baseUrl": "https://x.example/v1"})
+        ));
+        // Re-sending the same values (the form always does) is not a change.
+        assert!(!changes_model_target(
+            &s,
+            &json!({"provider": "anthropic", "model": s.model, "baseUrl": "", "maxSteps": 5})
+        ));
+        assert!(!changes_model_target(&s, &json!({"maxSteps": 5})));
+        assert!(!changes_model_target(&s, &json!("x")));
     }
 }

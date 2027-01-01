@@ -1,6 +1,6 @@
 // Tauri isolation pattern hook (S10).
 // Every IPC message from the webview passes through here before reaching the Rust core.
-// Only the 41 Farrx commands and the core event listen/unlisten calls are forwarded;
+// Only the 48 Farrx commands and the core event listen/unlisten calls are forwarded;
 // anything else is rejected, even if a capability would allow it.
 (function () {
   'use strict';
@@ -19,6 +19,13 @@
     'secrets_status',
     'secrets_set_api_key',
     'secrets_clear_api_key',
+    'llm_providers',
+    'llm_key_status',
+    'llm_set_key',
+    'llm_clear_key',
+    'llm_list_models',
+    'llm_test',
+    'llm_price',
     'app_shortcut_status',
     'window_set_pinned',
     'dialog_pick_folder',

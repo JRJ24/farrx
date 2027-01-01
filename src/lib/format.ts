@@ -1,13 +1,16 @@
 import type { AuditDecision, EgressEntry, RiskLevel } from '../shared/types';
+import { isLocalProvider, providerName } from './providers';
 
 export function formatKb(bytes: number): string {
   const kb = bytes / 1024;
   return kb >= 10 ? String(Math.round(kb)) : kb.toFixed(1).replace('.', ',');
 }
 
-export function formatEgress(e: Pick<EgressEntry, 'textBytes' | 'imageCount'>): string {
+/** What left the PC, and to whom (S11): the real provider and model, or "stays on this PC". */
+export function formatEgress(e: Pick<EgressEntry, 'provider' | 'model' | 'textBytes' | 'imageCount'>): string {
   const imgs = e.imageCount === 1 ? '1 imagen' : `${e.imageCount} imágenes`;
-  return `Enviado a Claude: ${formatKb(e.textBytes)} KB de texto, ${imgs}`;
+  const verb = isLocalProvider(e.provider) ? 'Procesado en tu PC con' : 'Enviado a';
+  return `${verb} ${providerName(e.provider)} (${e.model}): ${formatKb(e.textBytes)} KB de texto, ${imgs}`;
 }
 
 export function formatUsd(v: number): string {

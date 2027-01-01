@@ -31,7 +31,7 @@ use commands::AppState;
 use confirm::ConfirmationBroker;
 use connectors::{ConnectorManager, ConnectorTools};
 use emitter::Emitter;
-use llm::anthropic::AnthropicProvider;
+use llm::configured::ConfiguredProvider;
 use routines::autostart::{self, AutostartControl};
 use routines::notify::HiddenConfirmNotice;
 use routines::{RoutineService, Scheduler, SystemClock};
@@ -163,18 +163,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     ));
     app.manage(updater::UpdaterState::new(&data_dir));
     let secret_store = Arc::new(SecretStore::new(data_dir));
-    let credential_source = {
-        let store = secret_store.clone();
-        Arc::new(move || store.api_key())
-    };
     let settings = SettingsRepo::new(db.clone());
+    // One router for every provider: it reads the selected provider and model from the settings
+    // on each call and the matching key from the encrypted store (S9, S28).
+    let llm = Arc::new(ConfiguredProvider::new(settings.clone(), {
+        let store = secret_store.clone();
+        Arc::new(move |provider: &str| store.llm_key(provider))
+    }));
     let audit = AuditRepo::new(db.clone());
     let connectors = ConnectorManager::new(ConnectorStore::new(db.clone()), secret_store.clone());
     let conversations = ConversationsRepo::new(db.clone());
     let memories = MemoryRepo::new(db.clone());
     let routines = RoutineService::new(RoutinesRepo::new(db), Arc::new(SystemClock));
     let runner = AgentRunner::new(RunnerDeps {
-        provider: Arc::new(AnthropicProvider::new(credential_source)),
+        provider: llm.clone(),
         registry: Arc::new(build_registry(
             &handle,
             browser.clone(),
@@ -198,6 +200,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         audit,
         conversations,
         secrets: secret_store,
+        llm,
         browser,
         connectors,
         routines,
@@ -317,6 +320,13 @@ pub fn run() {
             commands::secrets_status,
             commands::secrets_set_api_key,
             commands::secrets_clear_api_key,
+            commands::llm_providers,
+            commands::llm_key_status,
+            commands::llm_set_key,
+            commands::llm_clear_key,
+            commands::llm_list_models,
+            commands::llm_test,
+            commands::llm_price,
             commands::app_shortcut_status,
             commands::window_set_pinned,
             commands::dialog_pick_folder,

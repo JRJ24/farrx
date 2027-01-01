@@ -6,14 +6,13 @@ import { useVoiceModel } from '../lib/dictation';
 import { formatMb } from '../lib/voice';
 import { checkMessage, formatNotes, formatUpdateDate, progressMessage, updatePercent } from '../lib/updates';
 import { diffSettings } from '../lib/validation';
-import type { SecretsStatus, Settings, ShortcutStatus, ThemeMode, UpdateInfo, UpdateProgress, UpdateStatus } from '../shared/types';
+import { PRICE_UNKNOWN_NOTICE, buildModelPrices, modelNames, priceNotice, providerChangePatch, testLines, validateBaseUrl } from '../lib/providers';
+import type { LlmKeysStatus, LlmTestResult, ModelView, PriceView, ProviderPreset, Settings, ShortcutStatus, ThemeMode, UpdateInfo, UpdateProgress, UpdateStatus } from '../shared/types';
 
 interface Props {
   settings: Settings;
   onSettings: (s: Settings) => void;
 }
-
-const MODELS = ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-fable-5-2'];
 
 function Field({ id, label, children, hint }: { id: string; label: string; children: React.ReactNode; hint?: string }) {
   return (
@@ -26,7 +25,11 @@ function Field({ id, label, children, hint }: { id: string; label: string; child
 }
 
 export function SettingsPage({ settings, onSettings }: Props) {
+  const [provider, setProvider] = useState(settings.provider);
   const [model, setModel] = useState(settings.model);
+  const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
+  const [priceIn, setPriceIn] = useState('');
+  const [priceOut, setPriceOut] = useState('');
   const [maxSteps, setMaxSteps] = useState(String(settings.maxSteps));
   const [maxCost, setMaxCost] = useState(String(settings.maxCostUsd));
   const [theme, setTheme] = useState<ThemeMode>(settings.theme);
@@ -42,7 +45,15 @@ export function SettingsPage({ settings, onSettings }: Props) {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const [secrets, setSecrets] = useState<SecretsStatus | null>(null);
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [keys, setKeys] = useState<LlmKeysStatus | null>(null);
+  const [models, setModels] = useState<ModelView[]>([]);
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<LlmTestResult | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
+  const [priceView, setPriceView] = useState<PriceView | null>(null);
   const [keyInput, setKeyInput] = useState('');
   const [keyError, setKeyError] = useState<string | null>(null);
   const [keyBusy, setKeyBusy] = useState(false);
@@ -120,7 +131,8 @@ export function SettingsPage({ settings, onSettings }: Props) {
 
   const refreshStatus = useCallback(async () => {
     try {
-      setSecrets(await call('secrets_status'));
+      setPresets(await call('llm_providers'));
+      setKeys(await call('llm_key_status'));
       setShortcuts(await call('app_shortcut_status'));
     } catch (e) {
       setKeyError(e instanceof Error ? e.message : String(e));
@@ -132,7 +144,9 @@ export function SettingsPage({ settings, onSettings }: Props) {
   }, [refreshStatus]);
 
   useEffect(() => {
+    setProvider(settings.provider);
     setModel(settings.model);
+    setBaseUrl(settings.baseUrl);
     setMaxSteps(String(settings.maxSteps));
     setMaxCost(String(settings.maxCostUsd));
     setTheme(settings.theme);
@@ -144,12 +158,77 @@ export function SettingsPage({ settings, onSettings }: Props) {
     setVoiceKey(settings.voiceShortcut);
   }, [settings]);
 
+  const preset = presets.find((p) => p.id === provider);
+  const keyConfigured = keys?.configured[provider] === true;
+  const usesKey = preset ? preset.needsKey || preset.id === 'custom' : true;
+  const canList = !!preset && (!preset.needsKey || keyConfigured) && (provider !== 'custom' || validateBaseUrl(baseUrl) === null);
+  const urlArg = provider === 'custom' ? { baseUrl: baseUrl.trim() } : {};
+
+  // The price the spending limit would use for the typed model (and the user's saved price, if any).
+  useEffect(() => {
+    const name = model.trim();
+    const saved = settings.modelPrices[name];
+    setPriceIn(saved ? String(saved.inputPerMTok) : '');
+    setPriceOut(saved ? String(saved.outputPerMTok) : '');
+    if (!name || provider !== settings.provider) return setPriceView(null);
+    let alive = true;
+    call('llm_price', { provider, model: name }).then(
+      (v) => alive && setPriceView(v),
+      () => alive && setPriceView(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [provider, model, settings.provider, settings.modelPrices]);
+
+  async function loadModels() {
+    setModelsBusy(true);
+    setModelsError(null);
+    try {
+      setModels(await call('llm_list_models', { provider, ...urlArg }));
+    } catch (e) {
+      setModels([]);
+      setModelsError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setModelsBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    setModels([]);
+    setModelsError(null);
+    setTestResult(null);
+    setTestError(null);
+    if (canList && provider !== 'custom') void loadModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provider, keyConfigured, preset?.id]);
+
+  function changeProvider(id: string) {
+    const patch = providerChangePatch(settings, id, presets);
+    setProvider(patch.provider);
+    setModel(patch.model);
+    setBaseUrl(id === settings.provider ? settings.baseUrl : '');
+  }
+
+  async function testConnection() {
+    setTesting(true);
+    setTestResult(null);
+    setTestError(null);
+    try {
+      setTestResult(await call('llm_test', { provider, model: model.trim(), ...urlArg }));
+    } catch (e) {
+      setTestError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTesting(false);
+    }
+  }
+
   async function saveKey() {
     if (!keyInput.trim()) return;
     setKeyBusy(true);
     setKeyError(null);
     try {
-      setSecrets(await call('secrets_set_api_key', { apiKey: keyInput.trim() }));
+      setKeys(await call('llm_set_key', { provider, key: keyInput.trim() }));
       setKeyInput('');
     } catch (e) {
       setKeyError(e instanceof Error ? e.message : String(e));
@@ -162,7 +241,7 @@ export function SettingsPage({ settings, onSettings }: Props) {
     setKeyBusy(true);
     setKeyError(null);
     try {
-      setSecrets(await call('secrets_clear_api_key'));
+      setKeys(await call('llm_clear_key', { provider }));
     } catch (e) {
       setKeyError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -198,8 +277,17 @@ export function SettingsPage({ settings, onSettings }: Props) {
     const cost = Number(maxCost);
     if (!Number.isInteger(steps) || steps < 1) return setError('El máximo de pasos debe ser un entero mayor que 0.');
     if (!Number.isFinite(cost) || cost <= 0) return setError('El gasto máximo debe ser mayor que 0.');
+    if (provider === 'custom') {
+      const urlError = validateBaseUrl(baseUrl);
+      if (urlError) return setError(urlError);
+    }
+    const priced = buildModelPrices(settings.modelPrices, model.trim(), priceIn, priceOut);
+    if (priced.error !== undefined) return setError(priced.error);
     const next: Settings = {
       ...settings,
+      provider,
+      baseUrl: provider === 'custom' ? baseUrl.trim() : '',
+      modelPrices: priced.prices,
       model: model.trim(),
       maxSteps: steps,
       maxCostUsd: cost,
@@ -228,40 +316,98 @@ export function SettingsPage({ settings, onSettings }: Props) {
     <div className="h-full overflow-y-auto p-4">
       <h1 className="mb-3 text-base font-semibold">Configuración</h1>
 
-      <Section title="Clave de API de Claude">
-        <p className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-          {secrets ? (
-            <>
-              <Badge tone={secrets.apiKeyConfigured ? 'green' : 'amber'}>
-                {secrets.apiKeyConfigured ? 'Clave configurada' : 'Sin clave'}
-              </Badge>
-              <Badge tone={secrets.encryptionAvailable ? 'green' : 'red'}>
-                {secrets.encryptionAvailable ? 'Cifrado del sistema disponible' : 'Cifrado del sistema no disponible'}
-              </Badge>
-            </>
-          ) : (
-            'Cargando estado…'
-          )}
+      <Section title="Modelo de IA">
+        <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          Farrx funciona con el proveedor de IA que elijas. Tus instrucciones y los resultados de las herramientas se envían a ese proveedor
+          {preset?.local ? ' (este es local: no sale nada de tu PC)' : ''}; con Ollama o LM Studio todo se queda en tu PC.
         </p>
-        <Field id="api-key" label="Nueva clave" hint="Se guarda cifrada y nunca se vuelve a mostrar.">
-          <input id="api-key" type="password" autoComplete="off" spellCheck={false} className={inputCls} value={keyInput} onChange={(e) => setKeyInput(e.target.value)} />
+        <Field id="provider" label="Proveedor">
+          <select id="provider" className={inputCls} value={provider} onChange={(e) => changeProvider(e.target.value)}>
+            {presets.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}{p.local ? ' (local)' : ''}</option>
+            ))}
+          </select>
+          {preset?.docsUrl && (
+            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+              {preset.needsKey ? 'Consigue tu clave en ' : 'Más información: '}
+              <span className="select-all">{preset.docsUrl}</span>
+            </p>
+          )}
         </Field>
-        <div className="flex gap-2">
-          <button type="button" className={btnPrimary} disabled={keyBusy || keyInput.trim() === ''} onClick={() => void saveKey()}>
-            Guardar clave
+        {provider === 'custom' && (
+          <Field id="base-url" label="URL base (compatible con OpenAI)" hint="https://… (http solo para localhost o 127.0.0.1). Sin usuario ni contraseña en la URL.">
+            <input id="base-url" className={inputCls} spellCheck={false} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.ejemplo.com/v1" />
+          </Field>
+        )}
+        {usesKey && (
+          <>
+            <p className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+              {keys ? (
+                <>
+                  <Badge tone={keyConfigured ? 'green' : preset?.needsKey ? 'amber' : 'blue'}>
+                    {keyConfigured ? 'Clave configurada' : preset?.needsKey ? 'Sin clave' : 'Sin clave (opcional)'}
+                  </Badge>
+                  <Badge tone={keys.encryptionAvailable ? 'green' : 'red'}>
+                    {keys.encryptionAvailable ? 'Cifrado del sistema disponible' : 'Cifrado del sistema no disponible'}
+                  </Badge>
+                </>
+              ) : (
+                'Cargando estado…'
+              )}
+            </p>
+            <Field id="api-key" label={`Nueva clave de ${preset?.name ?? 'la IA'}${preset?.needsKey ? '' : ' (opcional)'}`} hint="Se guarda cifrada, una por proveedor, y nunca se vuelve a mostrar.">
+              <input id="api-key" type="password" autoComplete="off" spellCheck={false} className={inputCls} value={keyInput} onChange={(e) => setKeyInput(e.target.value)} />
+            </Field>
+            <div className="mb-2 flex gap-2">
+              <button type="button" className={btnPrimary} disabled={keyBusy || keyInput.trim() === ''} onClick={() => void saveKey()}>
+                Guardar clave
+              </button>
+              <button type="button" className={btnSecondary} disabled={keyBusy || !keyConfigured} onClick={() => void clearKey()}>
+                Borrar clave
+              </button>
+            </div>
+            {keyError && <div className="mb-2"><Alert>{keyError}</Alert></div>}
+          </>
+        )}
+        <Field id="model" label="Modelo" hint={modelsBusy ? 'Cargando modelos…' : models.length > 0 ? `${models.length} modelos disponibles; también puedes escribir uno.` : 'Escribe el nombre del modelo o carga la lista.'}>
+          <input id="model" list="model-ids" className={inputCls} spellCheck={false} value={model} onChange={(e) => setModel(e.target.value)} />
+          <datalist id="model-ids">{modelNames(models).map((m) => <option key={m} value={m} />)}</datalist>
+        </Field>
+        {modelsError && <div className="mb-2"><Alert tone="amber">{modelsError}</Alert></div>}
+        <div className="mb-2 grid grid-cols-2 gap-2">
+          <Field id="price-in" label="Precio de entrada (US$ por millón de tokens)">
+            <input id="price-in" inputMode="decimal" className={inputCls} value={priceIn} onChange={(e) => setPriceIn(e.target.value)} placeholder={priceView ? String(priceView.inputPerMTok) : ''} />
+          </Field>
+          <Field id="price-out" label="Precio de salida (US$ por millón de tokens)">
+            <input id="price-out" inputMode="decimal" className={inputCls} value={priceOut} onChange={(e) => setPriceOut(e.target.value)} placeholder={priceView ? String(priceView.outputPerMTok) : ''} />
+          </Field>
+        </div>
+        <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          El precio se usa para el límite de gasto por tarea. Déjalo vacío para usar el conocido; se guarda con «Guardar».
+          {priceView?.source === 'local' && ' Los modelos locales cuestan 0.'}
+        </p>
+        {priceNotice(priceView) && <div className="mb-2"><Alert tone="amber">{PRICE_UNKNOWN_NOTICE}</Alert></div>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={btnSecondary} disabled={modelsBusy || !canList} onClick={() => void loadModels()}>
+            Cargar modelos
           </button>
-          <button type="button" className={btnSecondary} disabled={keyBusy || !secrets?.apiKeyConfigured} onClick={() => void clearKey()}>
-            Borrar clave
+          <button type="button" className={btnSecondary} disabled={testing || model.trim() === '' || (!!preset?.needsKey && !keyConfigured)} onClick={() => void testConnection()}>
+            {testing ? 'Probando…' : 'Probar conexión'}
           </button>
         </div>
-        {keyError && <div className="mt-2"><Alert>{keyError}</Alert></div>}
+        {testResult && (
+          <div className="mt-2 text-xs" role="status">
+            <p className="font-medium">{testResult.message}</p>
+            <ul className="list-disc pl-4">
+              {testLines(testResult).map((l) => <li key={l}>{l}</li>)}
+            </ul>
+          </div>
+        )}
+        {testError && <div className="mt-2"><Alert>{testError}</Alert></div>}
+        <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">Los cambios de proveedor, modelo y precios se aplican con «Guardar» (no se pueden cambiar mientras hay una tarea en curso).</p>
       </Section>
 
       <Section title="Agente">
-        <Field id="model" label="Modelo" hint={`Disponibles: ${MODELS.join(', ')}`}>
-          <input id="model" list="model-ids" className={inputCls} value={model} onChange={(e) => setModel(e.target.value)} />
-          <datalist id="model-ids">{MODELS.map((m) => <option key={m} value={m} />)}</datalist>
-        </Field>
         <div className="grid grid-cols-2 gap-2">
           <Field id="max-steps" label="Máximo de pasos">
             <input id="max-steps" type="number" min={1} step={1} className={inputCls} value={maxSteps} onChange={(e) => setMaxSteps(e.target.value)} />

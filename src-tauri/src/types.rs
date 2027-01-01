@@ -45,7 +45,13 @@ pub struct Shortcuts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    /// Id of the AI provider preset (S28); `anthropic` for settings saved before v0.2.
+    pub provider: String,
     pub model: String,
+    /// Only for the `custom` provider: the OpenAI-compatible base URL.
+    pub base_url: String,
+    /// Prices the user set per model (USD per million tokens); they win over every other source.
+    pub model_prices: std::collections::BTreeMap<String, crate::llm::pricing::Price>,
     pub max_steps: i64,
     pub max_cost_usd: f64,
     pub modify_mode: ModifyMode,
@@ -330,6 +336,14 @@ pub struct MemoryItem {
 pub struct SecretsStatus {
     pub api_key_configured: bool,
     pub encryption_available: bool,
+}
+
+/// Which AI providers have a key saved (S9, S28). The keys themselves never leave Rust.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmKeysStatus {
+    pub encryption_available: bool,
+    pub configured: std::collections::BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

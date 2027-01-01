@@ -9,7 +9,7 @@ use super::redact::redact;
 use super::untrusted::wrap_untrusted;
 use crate::confirm::{ConfirmationBroker, NewConfirmation};
 use crate::emitter::Emitter;
-use crate::llm::pricing::cost_usd;
+use crate::llm::pricing::cost_with;
 use crate::llm::{
     LlmContentBlock, LlmError, LlmMessage, LlmProvider, LlmRequest, LlmResponse, LlmRole,
     LlmStopReason,
@@ -342,7 +342,22 @@ impl AgentRunner {
                 Err(e) if e.cancelled || cancel.is_cancelled() => return stopped(),
                 Err(e) => return (TaskStatus::Failed, e.message),
             };
-            cost += cost_usd(&settings.model, &response.usage);
+            // The user's own price for this model wins; otherwise the provider decides
+            // (live price, built-in table, free if local, or the conservative default).
+            let user_price = settings.model_prices.get(&settings.model).copied();
+            let (price, _) = d.provider.price(&settings.model, user_price);
+            cost += cost_with(price, &response.usage);
+            if response.usage.estimated {
+                self.audit_task(
+                    task_id,
+                    "Uso estimado",
+                    None,
+                    Some(
+                        "El proveedor no informó los tokens usados; el coste se estima por exceso."
+                            .into(),
+                    ),
+                );
+            }
             self.event(AgentEvent::Usage {
                 task_id: task_id.to_string(),
                 steps,
@@ -547,6 +562,12 @@ impl AgentRunner {
             }
         }
         let provider = self.deps.provider.id().to_string();
+        let label = self.deps.provider.label();
+        let destination = if self.deps.provider.is_local() {
+            format!("Se procesa en este PC con {label} ({})", request.model)
+        } else {
+            format!("Se envía a {label} ({})", request.model)
+        };
         let entry = NewEgress {
             ts: now_iso(),
             task_id: Some(task_id.to_string()),
@@ -556,8 +577,7 @@ impl AgentRunner {
             image_count: images as i64,
             summary: {
                 let base = format!(
-                    "Se envía a {provider} ({}): instrucciones del sistema, {} mensajes del historial, {} herramientas disponibles, {text_bytes} bytes de texto y {images} imágenes.",
-                    request.model,
+                    "{destination}: instrucciones del sistema, {} mensajes del historial, {} herramientas disponibles, {text_bytes} bytes de texto y {images} imágenes.",
                     request.messages.len(),
                     request.tools.len()
                 );
@@ -637,6 +657,28 @@ impl AgentRunner {
             );
             return ToolRun::failure(RunKind::Invalid, msg);
         };
+
+        // A model that cannot read images must not get screenshots: refuse before capturing.
+        if name == "screen_capture" && d.provider.supports_images(&settings.model) == Some(false) {
+            let msg = format!(
+                "El modelo «{}» no admite imágenes, así que no puedo capturar la pantalla. Cambia a un modelo con visión (por ejemplo Claude, GPT-4o o Gemini) en Configuración, o usa otra forma de hacerlo.",
+                clip(&settings.model, 64)
+            );
+            audit(
+                "Captura de pantalla rechazada",
+                None,
+                AuditDecision::Denied,
+                "denied",
+                Some(msg.clone()),
+            );
+            tool_event(
+                "Captura de pantalla",
+                "",
+                ToolEventStatus::Denied,
+                Some(msg.clone()),
+            );
+            return ToolRun::failure(RunKind::Denied, msg);
+        }
 
         let prepared = match tool.prepare(input) {
             Ok(p) => p,

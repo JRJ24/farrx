@@ -16,24 +16,36 @@ Asistente personal de escritorio para **Windows**. Le escribes (o le dictas) una
 |---|---|
 | Sistema | **Windows 11 de 64 bits** (para el que está diseñado). Windows 10 de 64 bits no se ha probado. No hay versión para macOS ni Linux |
 | Navegador | **Microsoft Edge** instalado (Farrx lo usa, con un perfil propio, para Gmail, Drive, Asana y WhatsApp) y **WebView2** (viene con Windows 11) |
-| Internet | Para hablar con la IA (API de Anthropic). Sin internet no hay respuestas |
+| Internet | Para hablar con la IA en la nube (Anthropic, OpenAI, Gemini…). No hace falta si usas un modelo **local** (Ollama o LM Studio) |
 | Espacio en disco | ≈ 218 MB instalado, +≈ 76 MB si descargas el modelo de voz |
 | Memoria | No hay mínimo medido; en reposo Farrx usa ≈ 31 MB. El dictado por voz consume más mientras transcribe |
-| Clave de API de Anthropic **con crédito** | Ver abajo |
+| Un **modelo de IA** con *tool calling* | O una clave de API de un proveedor (con crédito), o un modelo local. Ver abajo |
 
 No necesitas instalar Node, Rust ni nada más: el instalador trae todo.
 
-### La clave de API de Anthropic
+### Elige tu modelo de IA (cualquier proveedor)
 
-Farrx usa la **API de Anthropic**, que se paga por uso y es **distinta de tu plan de claude.ai**: una suscripción de claude.ai (Pro, Max…) **no sirve** como clave.
+Farrx **no está atado a un proveedor**: funciona con cualquier modelo que admita *tool calling* (llamar a herramientas). Elige uno en *Configuración → Modelo de IA*. Las claves de API se pagan por uso y son **distintas de las suscripciones de chat** (una suscripción de claude.ai o ChatGPT **no sirve** como clave). **Cada persona usa su propia clave personal; no la compartas.**
 
-1. Entra en la [Consola de Anthropic](https://console.anthropic.com) y crea una cuenta/organización.
-2. Asegúrate de que la organización tiene **crédito**:
-   - Los planes **Max, Ultra y Team** incluyen créditos de API cuando enlazas tu organización de la Consola. Comprueba el saldo en la Consola.
-   - Con un plan **Pro o Free** tienes que **comprar crédito prepago** en la Consola (*Billing*).
-3. Crea una clave en *API keys*. **Cada persona usa su propia clave personal. No compartas tu clave** con nadie ni la pegues fuera de Farrx.
+| Proveedor | Dónde conseguir la clave | Notas |
+|---|---|---|
+| **Anthropic** (Claude) | [console.anthropic.com → API keys](https://console.anthropic.com/settings/keys) | Necesita **crédito**: los planes Max, Ultra y Team lo incluyen al enlazar la organización; con Pro/Free compra crédito prepago en *Billing* |
+| **OpenAI** | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | |
+| **Google Gemini** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Usa su endpoint compatible con OpenAI |
+| **OpenRouter** | [openrouter.ai/keys](https://openrouter.ai/keys) | Un solo sitio para muchos modelos; Farrx lee sus precios en vivo |
+| **Groq** | [console.groq.com/keys](https://console.groq.com/keys) | |
+| **Mistral** | [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys) | |
+| **DeepSeek** | [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) | |
+| **xAI** (Grok) | [console.x.ai](https://console.x.ai) | |
+| **Ollama** (local) | [ollama.com/download](https://ollama.com/download) | Sin clave, gratis y **sin salir de tu PC**. Instálalo, descarga un modelo (p. ej. `ollama pull llama3.2`) y déjalo en marcha (`http://localhost:11434`) |
+| **LM Studio** (local) | [lmstudio.ai](https://lmstudio.ai/docs/developer/openai-compat) | Sin clave. Carga un modelo y activa el servidor local (`http://localhost:1234`) |
+| **Personalizado** | — | Cualquier servidor compatible con la API de OpenAI: indica su URL base (`https://…`; `http://` solo para `localhost`/`127.0.0.1`, sin usuario ni contraseña en la URL) y, si hace falta, su clave |
 
-Sin crédito, la IA responde con el error `credit balance is too low` (ver [Solución de problemas](#solución-de-problemas)).
+**Importante:** el modelo tiene que saber usar herramientas. Los modelos pequeños o antiguos a menudo no pueden; *Probar conexión* lo comprueba y, si no sirve, dice: «Este modelo no admite herramientas; Farrx necesita un modelo con tool calling.» Las capturas de pantalla solo se envían a modelos que aceptan imágenes; si el modelo no las admite, Farrx lo dice y no captura.
+
+**Costes y límites:** el límite de *gasto máximo por tarea* funciona con **todos** los proveedores. Farrx conoce los precios de los modelos habituales, lee los de OpenRouter en vivo y puedes **escribir tu propio precio por modelo** (US$ por millón de tokens, entrada y salida). Si no hay precio conocido usa uno **conservador (US$ 15 de entrada / US$ 75 de salida por millón)** y lo avisa: *«precio desconocido: se usa un precio conservador para el límite de gasto»*. Los modelos locales cuestan 0, así que con ellos solo manda el límite de pasos. Si el proveedor no informa de los tokens usados, Farrx los estima por exceso.
+
+Sin crédito (o sin clave válida), la IA responde con un error claro del proveedor (ver [Solución de problemas](#solución-de-problemas)).
 
 ---
 
@@ -62,9 +74,9 @@ Farrx **arranca con Windows, minimizado en la bandeja** (para que tus rutinas fu
 
 Hazlo en este orden. Lo único imprescindible es el paso 1 y el 2.
 
-### 1. Clave de API (obligatorio)
+### 1. Modelo de IA (obligatorio)
 
-*Configuración → Clave de API de Claude → Nueva clave → Guardar clave.* Se cifra con **DPAPI** (el cifrado de Windows, ligado a tu usuario) y **nunca vuelve a mostrarse**. Puedes sustituirla o borrarla con *Borrar clave*.
+*Configuración → Modelo de IA*: elige el **proveedor**, pega su **clave** (*Guardar clave*), elige el **modelo** (la lista se carga del proveedor; también puedes escribirlo) y pulsa **Probar conexión**: comprueba la clave, el modelo y que sabe usar herramientas, e indica si acepta imágenes. Por último *Guardar configuración*. Con **Ollama** o **LM Studio** no hace falta clave. Cada proveedor tiene su propia clave, cifrada con **DPAPI** (el cifrado de Windows, ligado a tu usuario), y **nunca vuelve a mostrarse**; puedes sustituirla o borrarla con *Borrar clave*. Si ya usabas Farrx con Anthropic, tu clave y tu modelo se conservan. No se puede cambiar de proveedor ni de modelo mientras hay una tarea en curso. Si falta la clave del proveedor elegido, el chat lo avisa.
 
 ### 2. Permisos (obligatorio: por defecto no hay nada permitido)
 
@@ -105,7 +117,8 @@ Pantalla **Rutinas**: instrucciones programadas (una vez, cada día, ciertos dí
 
 | Ajuste | Por defecto |
 |---|---|
-| Modelo | `claude-sonnet-5-6` (también `claude-opus-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`) |
+| Proveedor y modelo | Anthropic · `claude-sonnet-5-6` (cambiable a cualquier proveedor; ver [Elige tu modelo de IA](#elige-tu-modelo-de-ia-cualquier-proveedor)) |
+| Precio por modelo | El conocido; editable. Desconocido: US$ 15 / US$ 75 por millón de tokens |
 | Máximo de pasos por tarea | **40** |
 | Gasto máximo por tarea | **US$ 1** (la tarea se detiene al alcanzarlo) |
 | Confirmar antes de enviar capturas de pantalla | Activado |
@@ -229,7 +242,7 @@ Farrx puede buscar e instalar versiones nuevas desde GitHub, siempre con tu cons
 - **Conectores MCP por HTTP con OAuth**: no soportados (solo clave de API *bearer* o programas locales).
 - **Voz solo en español** (el idioma está forzado), solo local (sin transcripción en la nube), máx. 60 s por grabación.
 - Sin firma de código: el instalador muestra el aviso de SmartScreen.
-- Requiere internet y crédito de API para pensar; no funciona sin conexión.
+- Con un proveedor en la nube requiere internet y crédito de API; sin conexión solo funciona con un modelo local (Ollama / LM Studio), que suele ser menos capaz con herramientas.
 - No controla apps que no estén en *Aplicaciones permitidas*, ni páginas que no estén en *Dominios permitidos*.
 
 ---
@@ -251,12 +264,12 @@ El **diálogo de confirmación** muestra la acción exacta, el destino y los par
 
 | Qué | A dónde | Cuándo |
 |---|---|---|
-| Tus mensajes, tus memorias, los resultados de las herramientas (texto leído de archivos, webs, correos…) y las **capturas de pantalla que apruebes** | API de Anthropic | En cada tarea |
+| Tus mensajes, tus memorias, los resultados de las herramientas (texto leído de archivos, webs, correos…) y las **capturas de pantalla que apruebes** | **El proveedor de IA que hayas elegido** (Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, DeepSeek, xAI o el servidor de tu URL personalizada). Con **Ollama o LM Studio se queda en tu PC** | En cada tarea |
 | Archivos del modelo de voz (descarga) | Hugging Face | Solo si aceptas descargar el modelo |
 | Búsqueda y descarga de actualizaciones | GitHub | Al iniciar (si lo dejas activado) o al pulsar *Buscar actualizaciones* |
 | **Audio del micrófono** | **Nunca sale del PC** | — |
 
-Todo lo que se envía a la API queda en **Actividad → Datos enviados** (tamaño del texto e imágenes; las capturas se destacan).
+Todo lo que se envía a la IA queda en **Actividad → Datos enviados**, con el proveedor y el modelo reales («Enviado a OpenAI (gpt-4.1)…», o «Procesado en tu PC con Ollama…»), el tamaño del texto y las imágenes; las capturas se destacan. Cada proveedor tiene sus propias condiciones de privacidad: revísalas antes de enviarle datos sensibles. Si eliges OpenRouter, tus datos pasan además por el proveedor final que enrute.
 
 ### Protección contra *prompt injection*
 
@@ -269,7 +282,7 @@ El contenido de webs, correos y archivos llega a la IA marcado como **datos, nun
 
 ### Secretos
 
-La clave de API y las claves de los conectores se guardan **cifradas con DPAPI**, son de solo escritura y no aparecen en el registro, en los datos enviados ni en lo que ve la IA. Los secretos detectados en el texto se ocultan antes de enviarse. Cada conector recibe únicamente sus propios secretos.
+Las claves de API de cada proveedor de IA y las de los conectores se guardan **cifradas con DPAPI**, son de solo escritura y no aparecen en el registro, en los datos enviados ni en lo que ve la IA. Los secretos detectados en el texto se ocultan antes de enviarse. Cada conector recibe únicamente sus propios secretos.
 
 ---
 
@@ -290,7 +303,7 @@ Se cambian en *Configuración* (*Atajos globales* y *Voz*). Cada campo indica si
 | Pantalla | Para qué sirve |
 |---|---|
 | **Chat** | Dar instrucciones, ver plan y progreso, confirmar acciones; *Conversaciones* y *Nueva* |
-| **Actividad** | *Acciones* (registro de decisiones) y *Datos enviados* (lo que sale hacia la API) |
+| **Actividad** | *Acciones* (registro de decisiones) y *Datos enviados* (lo que sale hacia el proveedor de IA) |
 | **Rutinas** | Crear, editar, ejecutar ahora y ver el historial de tareas programadas |
 | **Memoria** | Ver, añadir, editar y borrar preferencias |
 | **Conectores** | Añadir servidores MCP / APIs y fijar el nivel de cada herramienta |
@@ -321,8 +334,11 @@ Al iniciar, Farrx busca por su cuenta (desactivable con *Buscar actualizaciones 
 
 | Problema | Qué hacer |
 |---|---|
-| Error **`credit balance is too low`** | Tu organización de la Consola de Anthropic no tiene crédito. Compra crédito prepago o enlaza tu plan Max/Ultra/Team (ver [Requisitos](#la-clave-de-api-de-anthropic)) |
-| «Clave de API inválida» | Pega de nuevo la clave en *Configuración*. Debe ser una clave de la Consola, no una suscripción de claude.ai |
+| Error **`credit balance is too low`** (Anthropic) o sin saldo en otro proveedor | Tu cuenta del proveedor no tiene crédito. Compra crédito prepago (o enlaza tu plan Max/Ultra/Team en Anthropic; ver [Requisitos](#elige-tu-modelo-de-ia-cualquier-proveedor)) |
+| «Clave de API inválida» | Pega de nuevo la clave del proveedor elegido en *Configuración → Modelo de IA*. Debe ser una clave de API, no una suscripción de chat |
+| «Este modelo no admite herramientas…» | Elige un modelo con *tool calling* (los de OpenAI, Claude, Gemini, Mistral, DeepSeek y varios de Ollama/LM Studio lo tienen). Usa *Probar conexión* para comprobarlo |
+| «No se pudo conectar con Ollama/LM Studio» | Comprueba que el programa está abierto, con el servidor local activo y un modelo cargado |
+| «El modelo no admite imágenes» al pedir una captura | Elige un modelo con visión (Claude, GPT-4o/4.1, Gemini…) o pídelo por otra vía |
 | Windows muestra «Windows protegió su PC» | Esperado (instalador sin firmar). *Más información → Ejecutar de todas formas* |
 | Farrx no abre | Probablemente ya está abierto en la **bandeja** (solo una instancia): clic en su icono, o `Ctrl+Alt+Espacio` |
 | Un atajo no funciona | Está en uso por otra app. Cámbialo en *Configuración*; la insignia dirá *Registrado* cuando funcione |

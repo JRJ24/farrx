@@ -5,17 +5,23 @@ use serde_json::Value;
 use std::sync::OnceLock;
 
 use super::{Db, StorageError};
+use crate::llm::presets::{preset, validate_base_url};
+use crate::llm::pricing::Price;
 use crate::types::{AllowedDomain, ModifyMode, Settings, Shortcuts, ThemeMode};
 
 const KEY: &str = "settings";
 
 pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
+pub const DEFAULT_PROVIDER: &str = "anthropic";
 pub const DEFAULT_VOICE_SHORTCUT: &str = "Control+Alt+V";
 
 /// Defaults are restrictive: nothing is allowed until the user adds it.
 pub fn default_settings() -> Settings {
     Settings {
+        provider: DEFAULT_PROVIDER.into(),
         model: DEFAULT_MODEL.into(),
+        base_url: String::new(),
+        model_prices: Default::default(),
         max_steps: 40,
         max_cost_usd: 1.0,
         modify_mode: ModifyMode::Confirm,
@@ -56,6 +62,29 @@ impl Settings {
     pub fn validated(mut self) -> Result<Settings, String> {
         self.model = self.model.trim().to_string();
         check_len("Modelo", &self.model, 1, 100)?;
+        self.provider = self.provider.trim().to_string();
+        if preset(&self.provider).is_none() {
+            return Err("Proveedor de IA no válido.".into());
+        }
+        // The base URL only matters for Personalizado; for presets it is cleared.
+        self.base_url = if self.provider == "custom" {
+            validate_base_url(&self.base_url)?
+        } else {
+            String::new()
+        };
+        if self.model_prices.len() > 200 {
+            return Err("Demasiados precios por modelo (máximo 200).".into());
+        }
+        for (name, p) in &self.model_prices {
+            check_len("Modelo del precio", name, 1, 100)?;
+            for v in [p.input_per_mtok, p.output_per_mtok] {
+                if !v.is_finite() || !(0.0..=100_000.0).contains(&v) {
+                    return Err(format!(
+                        "El precio de «{name}» debe estar entre 0 y 100000 US$ por millón de tokens."
+                    ));
+                }
+            }
+        }
         if !(1..=500).contains(&self.max_steps) {
             return Err("El máximo de pasos debe estar entre 1 y 500.".into());
         }
@@ -115,7 +144,10 @@ impl Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsPatch {
+    pub provider: Option<String>,
     pub model: Option<String>,
+    pub base_url: Option<String>,
+    pub model_prices: Option<std::collections::BTreeMap<String, Price>>,
     pub max_steps: Option<i64>,
     pub max_cost_usd: Option<f64>,
     pub modify_mode: Option<ModifyMode>,
@@ -139,8 +171,17 @@ impl SettingsPatch {
     }
 
     fn apply(self, mut s: Settings) -> Settings {
+        if let Some(v) = self.provider {
+            s.provider = v;
+        }
         if let Some(v) = self.model {
             s.model = v;
+        }
+        if let Some(v) = self.base_url {
+            s.base_url = v;
+        }
+        if let Some(v) = self.model_prices {
+            s.model_prices = v;
         }
         if let Some(v) = self.max_steps {
             s.max_steps = v;
@@ -371,6 +412,76 @@ mod tests {
         assert!(!repo.get().start_with_windows);
         assert!(repo.update(json!({"startWithWindows": "si"})).is_err());
         assert!(!repo.get().start_with_windows);
+    }
+
+    #[test]
+    fn settings_saved_before_multi_provider_migrate_to_anthropic_keeping_the_model() {
+        let db = open_memory().unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('settings', '{\"model\": \"claude-opus-5-6\", \"maxSteps\": 12}')",
+                [],
+            )
+            .unwrap();
+        let repo = SettingsRepo::new(db);
+        let s = repo.get();
+        assert_eq!(s.provider, "anthropic");
+        assert_eq!(s.model, "claude-opus-5-6");
+        assert_eq!(s.base_url, "");
+        assert!(s.model_prices.is_empty());
+        assert_eq!(s.max_steps, 12);
+    }
+
+    #[test]
+    fn provider_model_base_url_and_prices_are_saved_and_validated() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        let s = repo
+            .update(json!({"provider": "openai", "model": "gpt-4.1", "baseUrl": "https://ignored.example/v1"}))
+            .unwrap();
+        // The base URL only applies to Personalizado.
+        assert_eq!((s.provider.as_str(), s.base_url.as_str()), ("openai", ""));
+        let s = repo
+            .update(json!({"provider": "custom", "baseUrl": " https://api.example.com/v1/ ", "model": "m"}))
+            .unwrap();
+        assert_eq!(s.base_url, "https://api.example.com/v1");
+        let s = repo
+            .update(json!({"modelPrices": {"m": {"inputPerMTok": 1.5, "outputPerMTok": 6.0}}}))
+            .unwrap();
+        assert_eq!(s.model_prices["m"].input_per_mtok, 1.5);
+        assert_eq!(repo.get(), s);
+        assert!(serde_json::to_value(&s).unwrap()["modelPrices"]["m"]["outputPerMTok"] == 6.0);
+    }
+
+    #[test]
+    fn invalid_provider_url_or_prices_are_rejected_and_nothing_changes() {
+        let repo = SettingsRepo::new(open_memory().unwrap());
+        repo.update(json!({"provider": "ollama", "model": "llama3.2"}))
+            .unwrap();
+        let before = repo.get();
+        for bad in [
+            json!({"provider": "nope"}),
+            json!({"provider": "custom"}),
+            json!({"provider": "custom", "baseUrl": "http://api.example.com/v1"}),
+            json!({"provider": "custom", "baseUrl": "https://u:p@api.example.com/v1"}),
+            json!({"modelPrices": {"m": {"inputPerMTok": -1.0, "outputPerMTok": 1.0}}}),
+            json!({"modelPrices": {"m": {"inputPerMTok": 1.0}}}),
+            json!({"modelPrices": {"m": {"inputPerMTok": 1.0, "outputPerMTok": 1.0, "x": 1}}}),
+            json!({"modelPrices": {"": {"inputPerMTok": 1.0, "outputPerMTok": 1.0}}}),
+            json!({"modelPrices": {"m": {"inputPerMTok": 1e9, "outputPerMTok": 1.0}}}),
+        ] {
+            assert!(repo.update(bad.clone()).is_err(), "{bad}");
+            assert_eq!(repo.get(), before, "{bad}");
+        }
+        let many: serde_json::Map<String, Value> = (0..201)
+            .map(|i| {
+                (
+                    format!("m{i}"),
+                    json!({"inputPerMTok": 1.0, "outputPerMTok": 1.0}),
+                )
+            })
+            .collect();
+        assert!(repo.update(json!({"modelPrices": many})).is_err());
+        assert_eq!(repo.get(), before);
     }
 
     #[test]

@@ -9,7 +9,7 @@ React + TypeScript + Tailwind (WebView2, sin acceso al sistema)
         │  invoke() restringido por capabilities de Tauri + CSP + isolation pattern
 Núcleo Rust (src-tauri)  — Tauri 2
   ├─ PolicyEngine + ConfirmationBroker   ← decide qué se ejecuta
-  ├─ AgentRunner + LlmProvider (Claude por HTTPS con streaming)
+  ├─ AgentRunner + LlmProvider (Anthropic y cualquier API compatible con OpenAI, por HTTPS con streaming)
   ├─ SQLite local · claves cifradas con DPAPI · registro de acciones y de datos enviados
   ├─ herramientas: archivos, sistema, web, UI Automation, capturas/ratón/teclado
   ├─ conectores MCP (crate rmcp), rutinas, memoria, actualizador
@@ -149,3 +149,24 @@ Vacía = sin firmar. Con un certificado **OV** la reputación de SmartScreen se 
 ## Licencias de lo redistribuido
 
 El instalador incluye Node.js (MIT), Playwright (Apache-2.0), onnxruntime (MIT) y `@huggingface/transformers` (Apache-2.0). El modelo Whisper no va incluido: lo descarga cada usuario.
+
+## Proveedores de IA (S28)
+
+Todo pasa por el trait `LlmProvider` (`src-tauri/src/llm/`):
+
+| Archivo | Papel |
+|---|---|
+| `anthropic.rs` | API nativa de Anthropic (Messages + SSE) y lista de modelos |
+| `openai.rs` | API *Chat Completions* compatible con OpenAI: SSE, `tools`/`tool_calls` (argumentos JSON acumulados por `index`), resultados como mensajes `role: tool`. Un resultado con imagen añade un mensaje `user` con `image_url` (data URL) justo después, porque los mensajes `tool` no llevan imágenes. Uso desde `stream_options.include_usage`; si el servidor no lo admite se reintenta sin él y se **estima** el uso (marcado `estimated`) |
+| `presets.rs` | Proveedores (id, nombre, URL base, clave, local, documentación) y reglas de URL base: solo `https` (`http` solo a `localhost`/`127.0.0.1`), sin credenciales, sin `?` ni `#` |
+| `configured.rs` | El proveedor real del agente: lee proveedor/modelo de los ajustes en cada llamada, elige el backend y la clave, lista modelos, *Probar conexión* (herramienta ficticia `ping`) y guarda en caché los precios en vivo de OpenRouter |
+| `pricing.rs` | Precio por millón de tokens: **usuario > local (0) > en vivo (OpenRouter) > tabla > conservador (15/75)**. La tabla cita fuente y fecha |
+| `capabilities.rs` | Si un modelo acepta imágenes (`None` = desconocido). El runner rechaza `screen_capture` si es `Some(false)` |
+
+Claves: `SecretStore::{set,clear,has,llm}_key(provider)`. Anthropic reutiliza el archivo original `api-key.bin` (las claves anteriores siguen funcionando); el resto usa un secreto con nombre `llm.<id>.apiKey` (DPAPI). Las claves nunca se devuelven a la UI (`llm_key_status` solo dice cuáles existen).
+
+Comandos nuevos (contrato en `src/shared/commands.ts`): `llm_providers`, `llm_key_status`, `llm_set_key`, `llm_clear_key`, `llm_list_models`, `llm_test`, `llm_price`. `settings_update` acepta `provider`, `model`, `baseUrl` (solo Personalizado) y `modelPrices`, y rechaza cambiar proveedor/modelo/URL mientras hay una tarea en curso.
+
+Pruebas: `llm/tests.rs` usa `llm/testing.rs`, un servidor HTTP local (127.0.0.1) que imita una API compatible con OpenAI; el runner se prueba de extremo a extremo contra él. Para añadir un proveedor compatible basta una entrada en `PRESETS` (y, si procede, precios en `pricing.rs` y reglas de imágenes en `capabilities.rs`).
+
+Fuentes comprobadas (2026-12-31): platform.openai.com/docs/api-reference/chat y /docs/pricing, ai.google.dev/gemini-api/docs/openai y /pricing, openrouter.ai/docs/api-reference/overview y `/api/v1/models`, console.groq.com/docs/openai, docs.mistral.ai/api, api-docs.deepseek.com, docs.x.ai, docs.ollama.com/api/openai-compatibility, lmstudio.ai/docs/developer/openai-compat.

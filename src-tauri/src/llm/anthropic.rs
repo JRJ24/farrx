@@ -14,6 +14,7 @@ use super::types::*;
 use super::{LlmProvider, TextHandler};
 
 pub const API_URL: &str = "https://api.anthropic.com/v1/messages";
+pub const MODELS_URL: &str = "https://api.anthropic.com/v1/models?limit=100";
 pub const API_VERSION: &str = "2026-10-21";
 const MAX_RETRIES: usize = 2;
 const STALL_TIMEOUT: Duration = Duration::from_secs(90);
@@ -521,6 +522,47 @@ impl LlmProvider for AnthropicProvider {
             }
         })
     }
+}
+
+/// Lists the models of the Anthropic account (`GET /v1/models`).
+pub async fn list_models(
+    client: &reqwest::Client,
+    key: &str,
+) -> Result<Vec<super::openai::ModelInfo>, String> {
+    let resp = client
+        .get(MODELS_URL)
+        .header("x-api-key", key)
+        .header("anthropic-version", API_VERSION)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| format!("No se pudo conectar con Anthropic: {}", e.without_url()))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(http_error(status.as_u16(), &text).message);
+    }
+    let v: Value = serde_json::from_str(&text)
+        .map_err(|_| "Anthropic no devolvió una lista de modelos válida.".to_string())?;
+    Ok(v.get("data")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|m| {
+                    Some(super::openai::ModelInfo {
+                        id: m.get("id")?.as_str()?.to_string(),
+                        name: m
+                            .get("display_name")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        vision: Some(true),
+                        price: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 #[cfg(test)]

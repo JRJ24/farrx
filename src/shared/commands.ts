@@ -22,6 +22,11 @@ import type {
   ChatMessageView,
   ConversationSummary,
   EgressEntry,
+  LlmKeysStatus,
+  LlmTestResult,
+  ModelView,
+  PriceView,
+  ProviderPreset,
   SecretsStatus,
   Settings,
   ShortcutStatus,
@@ -54,6 +59,19 @@ export interface Commands {
   secrets_status: { args: Record<string, never>; result: SecretsStatus };
   secrets_set_api_key: { args: { apiKey: string }; result: SecretsStatus };
   secrets_clear_api_key: { args: Record<string, never>; result: SecretsStatus };
+  /** The AI providers Farrx supports (presets). */
+  llm_providers: { args: Record<string, never>; result: ProviderPreset[] };
+  /** Which providers have a key. Keys are never returned. */
+  llm_key_status: { args: Record<string, never>; result: LlmKeysStatus };
+  /** Write-only. Stored encrypted, one key per provider. */
+  llm_set_key: { args: { provider: string; key: string }; result: LlmKeysStatus };
+  llm_clear_key: { args: { provider: string }; result: LlmKeysStatus };
+  /** Lists the provider's models (with prices and image support when known). `baseUrl` only for Personalizado. */
+  llm_list_models: { args: { provider: string; baseUrl?: string }; result: ModelView[] };
+  /** Tiny request with a dummy tool: checks key, URL, model, tool calling and (if known) vision. */
+  llm_test: { args: { provider: string; model: string; baseUrl?: string }; result: LlmTestResult };
+  /** The price the spending limit uses for a model. */
+  llm_price: { args: { provider: string; model: string }; result: PriceView };
   app_shortcut_status: { args: Record<string, never>; result: ShortcutStatus };
   window_set_pinned: { args: { pinned: boolean }; result: null };
   /** Native folder picker; null when cancelled. */
@@ -115,6 +133,13 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'secrets_status',
   'secrets_set_api_key',
   'secrets_clear_api_key',
+  'llm_providers',
+  'llm_key_status',
+  'llm_set_key',
+  'llm_clear_key',
+  'llm_list_models',
+  'llm_test',
+  'llm_price',
   'app_shortcut_status',
   'window_set_pinned',
   'dialog_pick_folder',

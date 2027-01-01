@@ -105,7 +105,7 @@ export function ConfirmDialog({ request, onAnswered }: Props) {
               role="note"
               className="mb-2 rounded-md bg-amber-200 px-2 py-1 text-sm font-semibold text-amber-950 dark:bg-amber-800 dark:text-amber-50"
             >
-              ⚠ Esta acción envía una captura de pantalla a la API de Anthropic. La imagen sale de tu PC (los campos de contraseña se tapan).
+              ⚠ Esta acción envía una captura de pantalla al proveedor de IA que elegiste (o a tu modelo local). Si es un servicio en internet, la imagen sale de tu PC (los campos de contraseña se tapan).
             </div>
           )}
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
