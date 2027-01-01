@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-accounts-add"
+description = "Enables the web_accounts_add command without any pre-configured scope."
+commands.allow = ["web_accounts_add"]
+
+[[permission]]
+identifier = "deny-web-accounts-add"
+description = "Denies the web_accounts_add command without any pre-configured scope."
+commands.deny = ["web_accounts_add"]

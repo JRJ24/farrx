@@ -343,3 +343,32 @@ export interface UpdateProgress {
   received: number;
   total: number | null;
 }
+
+// ------------------------------------------------------------------ web accounts (S19, S29)
+
+export type WebAccountKind = 'gmail' | 'drive' | 'asana' | 'whatsapp' | 'custom';
+export type WebAccountStatus = 'unverified' | 'connected' | 'no_session' | 'error';
+
+/** What the Conectores screen shows per account: never cookies or page content (S9). */
+export interface WebAccountView {
+  id: string;
+  name: string;
+  kind: WebAccountKind;
+  url: string;
+  domain: string;
+  builtin: boolean;
+  /** WhatsApp Web is always read-only. */
+  readOnlyFixed: boolean;
+  allowed: boolean;
+  allowedReadOnly: boolean | null;
+  status: WebAccountStatus;
+  /** For `error`: why the check failed. */
+  detail: string | null;
+  checkedAt: string | null;
+}
+
+export interface WebAccountInput {
+  name: string;
+  url: string;
+  readOnly: boolean;
+}

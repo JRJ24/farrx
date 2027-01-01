@@ -46,6 +46,11 @@ fn domain_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$").expect("domain regex"))
 }
 
+/// True for a lowercase dotted host name like `mail.google.com` (what `allowedDomains` accepts).
+pub(crate) fn is_valid_domain(d: &str) -> bool {
+    !d.starts_with('-') && domain_re().is_match(d)
+}
+
 fn check_len(name: &str, v: &str, min: usize, max: usize) -> Result<(), String> {
     let n = v.chars().count();
     if n < min || n > max {

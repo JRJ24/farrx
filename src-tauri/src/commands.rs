@@ -1,4 +1,4 @@
-//! The 48 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
+//! The 54 Tauri commands (contract: `src/shared/commands.ts`). Each one validates
 //! its input and returns `Result<T, String>` with a Spanish message on error.
 
 use std::sync::{Arc, Mutex};
@@ -23,8 +23,9 @@ use crate::types::*;
 use crate::updater::{UpdateInfo, UpdateStatus, UpdaterState};
 use crate::validation::*;
 use crate::voice::service::{VoiceProgress, VoiceService, VoiceStatus, PROGRESS_EVENT};
+use crate::web_accounts::{AccountView, AddInput, WebAccounts};
 
-pub const COMMANDS: [&str; 48] = [
+pub const COMMANDS: [&str; 54] = [
     "chat_send",
     "chat_list_conversations",
     "chat_get_messages",
@@ -49,6 +50,12 @@ pub const COMMANDS: [&str; 48] = [
     "window_set_pinned",
     "dialog_pick_folder",
     "browser_open_login",
+    "web_accounts_list",
+    "web_accounts_add",
+    "web_accounts_remove",
+    "web_accounts_open_login",
+    "web_accounts_verify",
+    "web_accounts_allow_domain",
     "connectors_list",
     "connectors_save",
     "connectors_remove",
@@ -85,6 +92,7 @@ pub struct AppState {
     pub llm: Arc<ConfiguredProvider>,
     pub browser: Arc<BrowserBridge>,
     pub connectors: Arc<ConnectorManager>,
+    pub web_accounts: Arc<WebAccounts>,
     pub routines: RoutineService,
     pub scheduler: Arc<Scheduler>,
     pub memories: MemoryRepo,
@@ -379,6 +387,71 @@ pub async fn browser_open_login(
         .open_login(url)
         .await
         .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- web accounts (S19, S29)
+// Cuentas web of the Conectores screen. Only the user manages them: none is an agent tool.
+
+/// The login window was closed: payload = ids of the services opened in it (to verify them).
+pub const WEB_ACCOUNTS_LOGIN_CLOSED_EVENT: &str = "web-accounts-login-closed";
+
+#[tauri::command]
+pub fn web_accounts_list(state: State<'_, AppState>) -> Result<Vec<AccountView>, String> {
+    state.web_accounts.list()
+}
+
+#[tauri::command]
+pub fn web_accounts_add(state: State<'_, AppState>, input: Value) -> Result<AccountView, String> {
+    let input: AddInput = serde_json::from_value(input).map_err(|_| {
+        "Sitio no válido: hay un campo desconocido o con un tipo incorrecto.".to_string()
+    })?;
+    state.web_accounts.add(input)
+}
+
+#[tauri::command]
+pub fn web_accounts_remove(
+    state: State<'_, AppState>,
+    id: String,
+    remove_domain: bool,
+) -> Result<(), String> {
+    state.web_accounts.remove(&id, remove_domain)
+}
+
+/// Opens plain Edge at the service URL (no automation: Farrx never sees passwords). When the
+/// user closes that window the event `web-accounts-login-closed` tells the screen to verify.
+#[tauri::command]
+pub async fn web_accounts_open_login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    state.web_accounts.open_login(&id).await?;
+    let svc = state.web_accounts.clone();
+    tauri::async_runtime::spawn(async move {
+        let ids = svc.watch_login().await;
+        if !ids.is_empty() {
+            let _ = app.emit(WEB_ACCOUNTS_LOGIN_CLOSED_EVENT, ids);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn web_accounts_verify(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AccountView, String> {
+    let running = state.runner.is_running();
+    state.web_accounts.verify(&id, running).await
+}
+
+#[tauri::command]
+pub fn web_accounts_allow_domain(
+    state: State<'_, AppState>,
+    id: String,
+    read_only: bool,
+) -> Result<AccountView, String> {
+    state.web_accounts.allow_domain(&id, read_only)
 }
 
 // ---------------------------------------------------------------- connectors (S20)

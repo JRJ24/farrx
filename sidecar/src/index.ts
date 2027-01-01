@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { chromium, type BrowserContext, type Page, type Locator } from 'playwright';
 import { scan, type ScanResult, type ElementInfo } from './pagescan.js';
+import { classify, collectSignals, PROBE_KINDS, safeUrl, type ProbeKind } from './probe.js';
 
 const VERSION = 1;
 type Code = 'bad_request' | 'not_found' | 'forbidden' | 'timeout' | 'navigation_failed' | 'browser_closed' | 'internal';
@@ -14,14 +15,15 @@ const log = (...a: unknown[]) => process.stderr.write(a.map(String).join(' ') + 
 const send = (o: unknown) => process.stdout.write(JSON.stringify(o) + '\n');
 
 function parseArgs(argv: string[]) {
-  let profile = '', downloads = '', headless = false;
+  let profile = '', downloads = '', headless = false, offscreen = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--profile') profile = argv[++i] ?? '';
     else if (argv[i] === '--downloads') downloads = argv[++i] ?? '';
     else if (argv[i] === '--headless') headless = true;
+    else if (argv[i] === '--offscreen') offscreen = true;
   }
-  if (!profile || !downloads) { log('uso: --profile <dir> --downloads <dir> [--headless]'); process.exit(2); }
-  return { profile: path.resolve(profile), downloads: path.resolve(downloads), headless };
+  if (!profile || !downloads) { log('uso: --profile <dir> --downloads <dir> [--headless] [--offscreen]'); process.exit(2); }
+  return { profile: path.resolve(profile), downloads: path.resolve(downloads), headless, offscreen };
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -190,6 +192,51 @@ const handlers: Record<string, (p: Params) => Promise<unknown>> = {
     return { page: await pageInfo() };
   },
 
+  /**
+   * Is the dedicated profile signed in to `url`? One navigation to that URL (plus whatever it
+   * redirects to) and nothing else. Returns only {finalUrl (no query/fragment), loggedIn, reason}:
+   * never cookies, page text or account identifiers (S9). Captcha/2FA are reported, never solved (S21).
+   */
+  async session_probe(p) {
+    const raw = str(p, 'url', 8192);
+    let u: URL;
+    try { u = new URL(raw); } catch { fail('bad_request', 'URL inválida.'); }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') fail('forbidden', 'Solo se permiten URLs http o https.');
+    const kind = p['kind'];
+    if (typeof kind !== 'string' || !(PROBE_KINDS as readonly string[]).includes(kind)) fail('bad_request', 'Parámetro "kind" inválido.');
+    let waitMs = 15000;
+    if (p['waitMs'] !== undefined) {
+      const w = p['waitMs'];
+      if (typeof w !== 'number' || !Number.isInteger(w) || w < 0 || w > 30000) fail('bad_request', 'waitMs inválido (0..30000).');
+      waitMs = w;
+    }
+    const page = await ensurePage();
+    try { await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
+    catch (e) {
+      const err = mapError(e);
+      if (err.code === 'browser_closed') throw err;
+      const why = e instanceof Error && e.name === 'TimeoutError' ? 'La página tardó demasiado en cargar.' : 'No se pudo abrir la página.';
+      return { finalUrl: safeUrl(u.href), loggedIn: null, reason: why };
+    }
+    // Client-side redirects and SPA rendering (WhatsApp) need a moment; wait for a decisive signal.
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 300));
+      await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
+      let sig: { emailForm: boolean; qr: boolean; chatList: boolean } | null = null;
+      let challenge: 'captcha' | '2fa' | 'login' | null = null;
+      try {
+        sig = await page.evaluate(collectSignals);
+        challenge = (await runScan({})).challenge;
+      } catch { sig = null; }
+      const decisive = sig !== null && (kind !== 'whatsapp' || sig.qr || sig.chatList);
+      if (decisive || Date.now() >= deadline) {
+        const s = sig ?? { emailForm: false, qr: false, chatList: false };
+        return classify(kind as ProbeKind, page.url(), { challenge, ...s });
+      }
+    }
+  },
+
   async focus_window() { await (await ensurePage()).bringToFront(); return {}; },
 
   async close() { closing = true; await ctx.close().catch(() => {}); return {}; },
@@ -217,6 +264,9 @@ async function main() {
   try {
     ctx = await chromium.launchPersistentContext(args.profile, {
       channel: 'msedge', headless: args.headless, acceptDownloads: true, downloadsPath: args.downloads, viewport: null,
+      // --offscreen: some services (WhatsApp Web) refuse headless browsers, so the status check runs
+      // headed but far off-screen and minimized, never as an intrusive window.
+      ...(args.offscreen ? { args: ['--window-position=-32000,-32000', '--window-size=800,600', '--start-minimized'] } : {}),
     });
   } catch (e) {
     log('No se pudo iniciar Edge:', e instanceof Error ? e.message : String(e));

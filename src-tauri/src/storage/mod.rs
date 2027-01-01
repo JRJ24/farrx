@@ -7,6 +7,7 @@ pub mod db;
 pub mod memories;
 pub mod routines;
 pub mod settings;
+pub mod web_accounts;
 
 pub use audit::{AuditInput, AuditRepo};
 pub use connectors::ConnectorStore;
@@ -15,6 +16,7 @@ pub use db::{now_iso, open_database, open_memory, Db};
 pub use memories::MemoryRepo;
 pub use routines::RoutinesRepo;
 pub use settings::{SettingsPatch, SettingsRepo};
+pub use web_accounts::WebAccountsRepo;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {

@@ -90,12 +90,23 @@ Pantalla **Permisos**. Pulsa *Guardar cambios* al terminar.
 | Bloqueados siempre | Dominios extra de compras, pagos o banca | Se suman a una lista integrada (PayPal, Stripe, bancos, páginas de pago conocidas) que no se puede quitar |
 | Acciones de modificación | *Confirmar cada modificación* (**por defecto**) o *Automático* | Controla crear, mover, renombrar, escribir en el portapapeles, etc. Borrar, enviar, publicar, instalar y ejecutar comandos **siempre** piden confirmación, estés en el modo que estés |
 
-### 3. Navegador (para Gmail, Drive, Asana, WhatsApp)
+### 3. Cuentas web (Conectores)
 
-1. *Configuración → Navegador → «Iniciar sesión en mis cuentas (Gmail, Drive, Asana, WhatsApp)»*. Se abre Edge normal (sin automatización) con el perfil de Farrx.
-2. Inicia sesión **tú** en cada servicio (en WhatsApp Web, escanea el QR). Farrx nunca ve ni escribe tus contraseñas ni códigos.
-3. **Cierra esa ventana de Edge.** Mientras está abierta, Farrx no puede usar el navegador. La sesión queda guardada en el perfil de Farrx.
-4. Añade los dominios en **Permisos** (paso 2).
+Pantalla **Conectores → Cuentas web**: cada servicio tiene su propia tarjeta con su botón **Iniciar sesión** (o **Abrir** si ya está conectado), su estado y **Verificar**.
+
+1. Pulsa **Iniciar sesión** en el servicio que quieras conectar. Se abre Edge normal (sin automatización) con el perfil de Farrx, **directamente en ese servicio**:
+   - **Gmail** → `mail.google.com` · **Google Drive** → `drive.google.com` (comparten la sesión de Google: si ya iniciaste en uno, el otro suele quedar conectado; pulsa *Verificar*).
+   - **Asana** → `app.asana.com`.
+   - **WhatsApp Web** → `web.whatsapp.com`: escanea el código QR con tu teléfono (*Dispositivos vinculados*). Siempre es de **solo lectura**.
+2. Inicia sesión **tú**. Farrx nunca ve ni escribe tus contraseñas ni códigos.
+3. **Cierra la ventana de Edge.** Mientras está abierta, Farrx no puede usar el navegador. Al cerrarla, la tarjeta ejecuta **Verificar** sola.
+4. Si el dominio aún no está permitido, la tarjeta ofrece **«Permitir que Farrx use…»** (*Solo lectura* o *Lectura y escritura*; WhatsApp, siempre solo lectura). Es lo mismo que añadirlo en **Permisos → Dominios permitidos** (paso 2).
+
+**Sitios de terceros:** **Agregar sitio** pide nombre, dirección de inicio (solo `https://`, sin usuario ni contraseña) y nivel. Al guardar, el sitio se añade también a los dominios permitidos con ese nivel. Compras, pagos y banca siguen bloqueados (incluidos los dominios que bloquees tú): esos sitios se rechazan. Al **Quitar** un sitio, una casilla (marcada por defecto) quita también su dominio de los permitidos.
+
+**Estados:** *Conectado* (hay sesión), *Sin sesión* (toca iniciar sesión), *No verificado* (aún no se comprobó) y *No se pudo verificar: motivo* (p. ej. captcha o verificación en dos pasos pendiente: ábrelo y complétalo tú; Farrx no los salta). Cada tarjeta muestra cuándo se comprobó por última vez. **Verificar** abre el servicio en segundo plano (sin ventana visible; WhatsApp Web se comprueba en una ventana fuera de pantalla porque no acepta modo sin ventana) y solo averigua si hay sesión: no lee tus datos ni guarda cookies. No se puede verificar mientras la ventana de inicio de sesión esté abierta ni mientras hay una tarea en curso. En sitios de terceros la comprobación es **aproximada** (contraseña visible o una dirección tipo *login*/*signin*/*auth* cuentan como «Sin sesión»).
+
+**Privacidad:** la sesión vive solo en el perfil de navegador de Farrx, en tu PC. Farrx nunca ve tus contraseñas; la verificación solo comprueba si has iniciado sesión.
 
 ### 4. Voz (opcional)
 
@@ -158,7 +169,7 @@ Niveles: **Auto** = sin preguntar (si el recurso está permitido) · **Según co
 | «Copia este texto al portapapeles» · «Avísame cuando termines» (notificación de Windows) | Según config |
 | «Lee lo que tengo en el portapapeles» | Siempre confirma |
 
-### Navegador y web (Edge con perfil propio)
+### Navegador y web (Edge con perfil propio; sesiones en *Conectores → Cuentas web*)
 
 | Servicio | Qué hace | Nivel |
 |---|---|---|
@@ -306,9 +317,9 @@ Se cambian en *Configuración* (*Atajos globales* y *Voz*). Cada campo indica si
 | **Actividad** | *Acciones* (registro de decisiones) y *Datos enviados* (lo que sale hacia el proveedor de IA) |
 | **Rutinas** | Crear, editar, ejecutar ahora y ver el historial de tareas programadas |
 | **Memoria** | Ver, añadir, editar y borrar preferencias |
-| **Conectores** | Añadir servidores MCP / APIs y fijar el nivel de cada herramienta |
+| **Conectores** | *Cuentas web* (iniciar sesión en Gmail, Drive, Asana, WhatsApp y otros sitios, con su estado) y servidores MCP / APIs con el nivel de cada herramienta |
 | **Permisos** | Carpetas, apps y dominios permitidos, bloqueos y modo de modificación |
-| **Configuración** | Clave, modelo, límites, tema, navegador, inicio, voz, actualizaciones y atajos |
+| **Configuración** | Clave, modelo, límites, tema, inicio, voz, actualizaciones y atajos |
 
 ---
 
@@ -344,7 +355,7 @@ Al iniciar, Farrx busca por su cuenta (desactivable con *Buscar actualizaciones 
 | Un atajo no funciona | Está en uso por otra app. Cámbialo en *Configuración*; la insignia dirá *Registrado* cuando funcione |
 | Google pide verificar o muestra un CAPTCHA | Farrx se pausa a propósito. Resuélvelo en el navegador que pasa al frente y escribe «continúa» |
 | Farrx rechaza una página o dominio | Añade el dominio en *Permisos → Dominios permitidos* |
-| Las herramientas web se quedan esperando | Cierra la ventana de Edge de *Iniciar sesión en mis cuentas*; mientras esté abierta Farrx no puede usar el navegador |
+| Las herramientas web se quedan esperando | Cierra la ventana de Edge abierta desde *Conectores → Cuentas web*; mientras esté abierta Farrx no puede usar el navegador |
 | El micrófono no funciona | En Windows: *Privacidad y seguridad → Micrófono → Permitir que las aplicaciones de escritorio accedan al micrófono*. Comprueba también que descargaste el modelo de voz |
 | Disco lleno | Libera espacio en `C:`. Puedes borrar el modelo de voz en *Configuración → Voz* |
 | Una rutina aparece como **«Perdida»** | El PC estaba apagado o en reposo a su hora (más de 2 min). No se recupera; se ejecutará la siguiente programada |

@@ -33,6 +33,8 @@ import type {
   UpdateInfo,
   UpdateStatus,
   VoiceStatus,
+  WebAccountInput,
+  WebAccountView,
 } from './types';
 
 export const AGENT_EVENT = 'agent-event';
@@ -40,6 +42,9 @@ export const AGENT_EVENT = 'agent-event';
 export const VOICE_PROGRESS_EVENT = 'voice-progress';
 /** The voice shortcut was pressed: start or stop dictation (no payload). */
 export const VOICE_TOGGLE_EVENT = 'voice-toggle';
+
+/** The login window was closed: payload = ids (string[]) of the web accounts opened in it. */
+export const WEB_ACCOUNTS_LOGIN_CLOSED_EVENT = 'web-accounts-login-closed';
 
 /** Install progress of an update: payload `UpdateProgress`. */
 export const UPDATE_PROGRESS_EVENT = 'updates-progress';
@@ -78,6 +83,14 @@ export interface Commands {
   dialog_pick_folder: { args: Record<string, never>; result: string | null };
   /** Opens plain Edge on the Farrx profile for manual sign-in (no automation). `url` defaults to Google accounts. */
   browser_open_login: { args: { url?: string }; result: null };
+  web_accounts_list: { args: Record<string, never>; result: WebAccountView[] };
+  /** Stores the site and allows its host with the chosen level in one step. */
+  web_accounts_add: { args: { input: WebAccountInput }; result: WebAccountView };
+  web_accounts_remove: { args: { id: string; removeDomain: boolean }; result: null };
+  /** Opens Edge directly at the service; closing it emits WEB_ACCOUNTS_LOGIN_CLOSED_EVENT. */
+  web_accounts_open_login: { args: { id: string }; result: null };
+  web_accounts_verify: { args: { id: string }; result: WebAccountView };
+  web_accounts_allow_domain: { args: { id: string; readOnly: boolean }; result: WebAccountView };
   /** Connectors the user added (MCP servers). Secret values are never returned. */
   connectors_list: { args: Record<string, never>; result: ConnectorView[] };
   /** Add (no id) or update (id) a connector. Validated in Rust; carries no secrets. */
@@ -144,6 +157,12 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'window_set_pinned',
   'dialog_pick_folder',
   'browser_open_login',
+  'web_accounts_list',
+  'web_accounts_add',
+  'web_accounts_remove',
+  'web_accounts_open_login',
+  'web_accounts_verify',
+  'web_accounts_allow_domain',
   'connectors_list',
   'connectors_save',
   'connectors_remove',

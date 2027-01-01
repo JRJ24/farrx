@@ -26,7 +26,7 @@ El WebView no tiene Node ni acceso al sistema: solo invoca los comandos listados
 |---|---|
 | `src/` | Interfaz React: `pages/` (pantallas), `components/`, `lib/` (estado y utilidades) |
 | `src/shared/` | Contrato UI ↔ núcleo: comandos (`commands.ts`) y tipos (`types.ts`) |
-| `src-tauri/` | Núcleo Rust (`src/agent`, `policy`, `tools`, `browser`, `connectors`, `routines`, `memory`, `voice`, `updater`, `storage`, `llm`) |
+| `src-tauri/` | Núcleo Rust (`src/agent`, `policy`, `tools`, `browser`, `connectors`, `routines`, `memory`, `voice`, `updater`, `storage`, `llm`, `web_accounts`) |
 | `isolation/` | Script del *isolation pattern* |
 | `sidecar/` | Sidecar Node + Playwright del navegador (con su `package.json` y pruebas) |
 | `voice/` | Worker de voz Node (Whisper) con sus pruebas |
@@ -79,7 +79,7 @@ O por separado:
 | `npm run typecheck` | TypeScript estricto |
 | `npm test` (`npx vitest run`) | Interfaz (Vitest) |
 | `npm run test:rust` (`cargo test --manifest-path src-tauri/Cargo.toml`) | Núcleo: permisos, almacenamiento, agente, herramientas, e2e web con Edge sin ventana |
-| `npm --prefix sidecar test` | Sidecar (compila y ejecuta con `node --test`) |
+| `npm --prefix sidecar test` | Sidecar (compila y ejecuta con `node --test`; incluye `session_probe` con páginas locales en 127.0.0.1) |
 | `npm --prefix voice test` | Worker de voz |
 
 `test:all` **no** incluye las pruebas del sidecar ni de voz: ejecútalas aparte.
@@ -170,3 +170,19 @@ Comandos nuevos (contrato en `src/shared/commands.ts`): `llm_providers`, `llm_ke
 Pruebas: `llm/tests.rs` usa `llm/testing.rs`, un servidor HTTP local (127.0.0.1) que imita una API compatible con OpenAI; el runner se prueba de extremo a extremo contra él. Para añadir un proveedor compatible basta una entrada en `PRESETS` (y, si procede, precios en `pricing.rs` y reglas de imágenes en `capabilities.rs`).
 
 Fuentes comprobadas (2026-12-31): platform.openai.com/docs/api-reference/chat y /docs/pricing, ai.google.dev/gemini-api/docs/openai y /pricing, openrouter.ai/docs/api-reference/overview y `/api/v1/models`, console.groq.com/docs/openai, docs.mistral.ai/api, api-docs.deepseek.com, docs.x.ai, docs.ollama.com/api/openai-compatibility, lmstudio.ai/docs/developer/openai-compat.
+
+## Cuentas web (Conectores, S29)
+
+El inicio de sesión ya no está en *Configuración*: vive en **Conectores → Cuentas web** (`src/components/WebAccountsSection.tsx`, ayudas puras en `src/lib/webAccounts.ts`). Configuración solo deja una línea que remite allí.
+
+| Pieza | Papel |
+|---|---|
+| `src-tauri/src/web_accounts/mod.rs` | Servicio: los 4 servicios integrados (Gmail, Drive, Asana, WhatsApp Web; id = `gmail`, `drive`, `asana`, `whatsapp`) más los sitios del usuario (id UUID). `add` valida (solo https, sin credenciales, dominio válido, guardia de compras/banca con `blockedDomains`, nombres y hosts únicos), guarda la cuenta **y** añade el host a `allowedDomains` con el nivel elegido por la vía validada de `SettingsRepo` (si eso falla, no queda la cuenta). `allow_domain` deja WhatsApp siempre en solo lectura. `remove` puede quitar también el dominio. |
+| `src-tauri/src/storage/web_accounts.rs` | Tablas `web_accounts` (solo sitios del usuario) y `web_account_status` (último estado y hora de todas las cuentas); migración 4. Nunca guarda cookies ni contenido de páginas |
+| `BrowserBridge::open_login` | Edge normal (sin automatización) con el perfil dedicado, **directamente en la URL del servicio**. Si la ventana ya está abierta, un segundo `msedge.exe` con el mismo perfil entrega la URL a esa ventana |
+| `BrowserBridge::probe_session` | Arranca un sidecar efímero (`--headless`; para WhatsApp `--offscreen`: con ventana pero fuera de pantalla y minimizada, porque WhatsApp Web rechaza el modo sin ventana), pide `session_probe` y lo cierra. Rechaza con «ventana de inicio de sesión abierta» o «navegador en uso» |
+| `sidecar/src/probe.ts` | `classify` (decisión pura, probada con tablas) y `collectSignals` (solo booleanos de la página). Detalle y heurísticas en `sidecar/PROTOCOL.md` |
+
+Comandos: `web_accounts_list`, `web_accounts_add`, `web_accounts_remove`, `web_accounts_open_login`, `web_accounts_verify`, `web_accounts_allow_domain` (`browser_open_login` se mantiene, sin uso desde la interfaz). Al cerrarse la ventana de inicio de sesión el núcleo emite `web-accounts-login-closed` con los ids abiertos y la interfaz ejecuta *Verificar* en cada uno. *Verificar* se rechaza mientras el runner tiene una tarea en curso.
+
+Pruebas: `web_accounts/tests.rs` y `browser/tests.rs` usan `browser/testdata/fake_sidecar.cjs` (responde `session_probe` según `FAKE_PROBE`/`FAKE_PROBE_ERR` y registra sus argumentos en `FAKE_ARGV_LOG`) y `fake_edge.cmd` (registra los argumentos de Edge). `sidecar/test/probe.test.ts` simula los servicios con rutas y redirecciones de un servidor local; nunca se contactan sitios reales.

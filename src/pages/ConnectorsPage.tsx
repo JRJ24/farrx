@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { WebAccountsSection } from '../components/WebAccountsSection';
 import { Alert, Badge, btnDanger, btnPrimary, btnSecondary, inputCls } from '../components/ui';
 import { call } from '../lib/api';
 import {
@@ -469,6 +470,8 @@ export function ConnectorsPage() {
   return (
     <div className="h-full overflow-y-auto p-4">
       <h1 className="mb-2 text-base font-semibold">Conectores</h1>
+      <WebAccountsSection />
+      <h2 className="mb-1 text-sm font-semibold">Conectores (MCP y APIs)</h2>
       <ul className="mb-4 list-disc space-y-0.5 pl-5 text-xs text-zinc-600 dark:text-zinc-400">
         <li>
           Un conector ejecuta un programa de tu PC o llama a un servicio que tú eliges (servidores MCP, APIs). Solo tú los

@@ -18,6 +18,7 @@ pub mod types;
 pub mod updater;
 pub mod validation;
 pub mod voice;
+pub mod web_accounts;
 
 use std::sync::{Arc, Mutex};
 
@@ -174,6 +175,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let connectors = ConnectorManager::new(ConnectorStore::new(db.clone()), secret_store.clone());
     let conversations = ConversationsRepo::new(db.clone());
     let memories = MemoryRepo::new(db.clone());
+    let web_accounts = web_accounts::WebAccounts::new(
+        settings.clone(),
+        storage::WebAccountsRepo::new(db.clone()),
+        browser.clone(),
+    );
     let routines = RoutineService::new(RoutinesRepo::new(db), Arc::new(SystemClock));
     let runner = AgentRunner::new(RunnerDeps {
         provider: llm.clone(),
@@ -203,6 +209,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         llm,
         browser,
         connectors,
+        web_accounts,
         routines,
         scheduler: scheduler.clone(),
         memories,
@@ -331,6 +338,12 @@ pub fn run() {
             commands::window_set_pinned,
             commands::dialog_pick_folder,
             commands::browser_open_login,
+            commands::web_accounts_list,
+            commands::web_accounts_add,
+            commands::web_accounts_remove,
+            commands::web_accounts_open_login,
+            commands::web_accounts_verify,
+            commands::web_accounts_allow_domain,
             commands::connectors_list,
             commands::connectors_save,
             commands::connectors_remove,

@@ -362,3 +362,161 @@ async fn login_window_closes_the_sidecar_blocks_calls_and_has_no_automation_flag
     assert!(!b.login_open());
     b.call("ping", json!({}), &tok()).await.unwrap();
 }
+
+// ---------------------------------------------------------------- session probe (S29)
+
+fn argv_of(p: &Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(p)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn probe_config(dir: &Path) -> (BridgeConfig, PathBuf) {
+    let argv = dir.join("argv.log");
+    let mut c = fake_config(dir);
+    c.env = vec![("FAKE_ARGV_LOG".into(), argv.display().to_string())];
+    (c, argv)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn probe_runs_headless_and_leaves_no_browser_running() {
+    let dir = Scratch::new();
+    let (c, argv) = probe_config(&dir.0);
+    let b = BrowserBridge::new(c);
+    let v = b
+        .probe_session("https://mail.google.com/", "google")
+        .await
+        .unwrap();
+    assert_eq!(v["loggedIn"], true);
+    let a = argv_of(&argv);
+    assert_eq!(a.len(), 1);
+    assert!(a[0].contains(&"--headless".to_string()), "{a:?}");
+    assert!(!a[0].contains(&"--offscreen".to_string()), "{a:?}");
+    assert!(
+        a[0].iter().any(|x| x.contains("profile")),
+        "same dedicated profile: {a:?}"
+    );
+    assert_eq!(b.pid().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn probe_for_whatsapp_runs_headed_but_off_screen() {
+    let dir = Scratch::new();
+    let (c, argv) = probe_config(&dir.0);
+    let b = BrowserBridge::new(c);
+    b.probe_session("https://web.whatsapp.com/", "whatsapp")
+        .await
+        .unwrap();
+    let a = argv_of(&argv);
+    assert!(a[0].contains(&"--offscreen".to_string()), "{a:?}");
+    assert!(!a[0].contains(&"--headless".to_string()), "{a:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn probe_replaces_an_idle_browser_and_a_later_call_starts_a_normal_one() {
+    let dir = Scratch::new();
+    let (c, argv) = probe_config(&dir.0);
+    let b = BrowserBridge::new(c);
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    let idle = b.pid().await.unwrap();
+    b.probe_session("https://app.asana.com/", "asana")
+        .await
+        .unwrap();
+    assert!(
+        gone(idle).await,
+        "the idle browser holds the profile: it must be closed first"
+    );
+    assert_eq!(b.pid().await, None);
+    b.call("ping", json!({}), &tok()).await.unwrap();
+    let a = argv_of(&argv);
+    assert_eq!(a.len(), 3);
+    assert!(
+        !a[2].contains(&"--headless".to_string()),
+        "normal tasks keep the visible browser: {a:?}"
+    );
+    b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn probe_refuses_while_the_login_window_is_open_or_the_browser_is_busy() {
+    let dir = Scratch::new();
+    let mut c = fake_config(&dir.0);
+    c.edge_path = Some(testdata("fake_edge.cmd"));
+    let b = BrowserBridge::new(c);
+    b.open_login(None).await.unwrap();
+    assert_eq!(
+        b.probe_session("https://app.asana.com/", "asana")
+            .await
+            .unwrap_err(),
+        BrowserError::LoginOpen
+    );
+    b.close_login();
+
+    let token = tok();
+    let busy = {
+        let b = b.clone();
+        let t = token.clone();
+        tokio::spawn(async move { b.call("__hang", json!({}), &t).await })
+    };
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let e = b
+        .probe_session("https://app.asana.com/", "asana")
+        .await
+        .unwrap_err();
+    assert_eq!(e, BrowserError::InUse);
+    assert_eq!(
+        e.to_string(),
+        "El navegador está en uso por una tarea. Espera a que termine."
+    );
+    token.cancel();
+    let _ = busy.await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn probe_reports_sidecar_errors() {
+    let dir = Scratch::new();
+    let mut c = fake_config(&dir.0);
+    c.env = vec![("FAKE_PROBE_ERR".into(), "forbidden".into())];
+    let b = BrowserBridge::new(c);
+    let e = b
+        .probe_session("https://app.asana.com/", "asana")
+        .await
+        .unwrap_err();
+    assert!(matches!(e, BrowserError::Remote { .. }), "{e:?}");
+    assert_eq!(b.pid().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_open_login_while_the_window_is_open_forwards_the_new_url() {
+    let dir = Scratch::new();
+    let out = dir.0.join("edge-args.txt");
+    let mut c = fake_config(&dir.0);
+    c.edge_path = Some(testdata("fake_edge.cmd"));
+    c.env = vec![("FAKE_EDGE_OUT".into(), out.display().to_string())];
+    let b = BrowserBridge::new(c);
+    b.open_login(Some("https://mail.google.com/".into()))
+        .await
+        .unwrap();
+    b.open_login(Some("https://app.asana.com/".into()))
+        .await
+        .unwrap();
+    for _ in 0..60 {
+        if std::fs::read_to_string(&out)
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+            >= 2
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let s = std::fs::read_to_string(&out).unwrap();
+    assert!(
+        s.contains("https://mail.google.com/") && s.contains("https://app.asana.com/"),
+        "{s}"
+    );
+    assert!(b.login_open());
+    b.close_login();
+}

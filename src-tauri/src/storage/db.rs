@@ -120,6 +120,24 @@ const MIGRATIONS: &[&str] = &[
     source TEXT NOT NULL CHECK (source IN ('user', 'agent'))
   );
   ",
+    // 4: third-party web accounts (S29) and the last status check of every account
+    "
+  CREATE TABLE web_accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    url TEXT NOT NULL,
+    host TEXT NOT NULL UNIQUE,
+    read_only INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE web_account_status (
+    account_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('connected', 'no_session', 'error')),
+    detail TEXT,
+    checked_at TEXT NOT NULL
+  );
+  ",
 ];
 
 pub fn open_database(file: &Path) -> Result<Db, StorageError> {
@@ -211,7 +229,13 @@ mod tests {
             .unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
         assert!(MIGRATIONS.len() >= 3);
-        for table in ["routines", "routine_runs", "memories"] {
+        for table in [
+            "routines",
+            "routine_runs",
+            "memories",
+            "web_accounts",
+            "web_account_status",
+        ] {
             let n: i64 = db
                 .conn()
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))

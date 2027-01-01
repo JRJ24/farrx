@@ -16,6 +16,18 @@ export async function startServer(): Promise<{ base: string; close: () => Promis
       res.end(Buffer.alloc(FILE_BYTES, 7));
       return;
     }
+    const alias: Record<string, string> = { '/-/login': 'probe-plain.html', '/app/sign-in': 'probe-plain.html', '/docs/author': 'probe-plain.html' };
+    if (p === '/redirect') { // test-only: /redirect?to=/x.html
+      const to = new URL(req.url ?? '/', 'http://x').searchParams.get('to') ?? '/';
+      res.writeHead(302, { location: to }).end();
+      return;
+    }
+    const aliased = alias[p];
+    if (aliased) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(fs.readFileSync(path.join(here, 'fixtures', aliased)));
+      return;
+    }
     const f = path.join(here, 'fixtures', path.basename(p));
     if (p.endsWith('.html') && fs.existsSync(f)) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });

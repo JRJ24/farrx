@@ -10,6 +10,7 @@ const args = process.argv.slice(2);
 const arg = (n) => args[args.indexOf(n) + 1];
 const downloads = arg('--downloads');
 const logFile = process.env.FAKE_LOG;
+if (process.env.FAKE_ARGV_LOG) fs.appendFileSync(process.env.FAKE_ARGV_LOG, JSON.stringify(args) + '\n');
 const log = (m, p) => logFile && fs.appendFileSync(logFile, JSON.stringify({ m, p }) + '\n');
 
 const el = (ref, role, name, extra = {}) => ({
@@ -117,6 +118,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       PAGES[current] = { title: '', text: '', elements: [] };
       return ok(id, { page: pageOf() });
     case 'focus_window': return ok(id, {});
+    case 'session_probe':
+      if (process.env.FAKE_PROBE_ERR) return err(id, process.env.FAKE_PROBE_ERR, 'No se pudo abrir la página.');
+      return ok(id, JSON.parse(process.env.FAKE_PROBE || '{"finalUrl":"https://x.example.com/","loggedIn":true,"reason":"Sesión activa."}'));
     case 'close': ok(id, {}); return setTimeout(() => process.exit(0), 20);
     case '__hang': return;
     case '__crash': return process.exit(1);

@@ -39,11 +39,16 @@ pub enum BrowserError {
     Cancelled,
     Timeout(String),
     LoginOpen,
+    /// The browser is busy with a task: the status check must not interrupt it.
+    InUse,
     MissingSidecar,
     Spawn(String),
     Closed,
     Protocol(String),
-    Remote { code: String, message: String },
+    Remote {
+        code: String,
+        message: String,
+    },
 }
 
 impl std::fmt::Display for BrowserError {
@@ -52,6 +57,7 @@ impl std::fmt::Display for BrowserError {
             Self::Cancelled => write!(f, "Tarea detenida por el usuario."),
             Self::Timeout(m) => write!(f, "El navegador no respondió a tiempo ({m})."),
             Self::LoginOpen => write!(f, "{LOGIN_OPEN_MESSAGE}"),
+            Self::InUse => write!(f, "El navegador está en uso por una tarea. Espera a que termine."),
             Self::MissingSidecar => write!(f, "{MISSING_SIDECAR_MESSAGE}"),
             Self::Spawn(m) => write!(f, "No se pudo iniciar el navegador: {m}"),
             Self::Closed => write!(f, "El navegador se cerró de forma inesperada."),
@@ -128,6 +134,15 @@ impl BridgeConfig {
         c.resource_dir = resource_dir;
         c
     }
+}
+
+/// How the sidecar is started. Tasks always get the visible browser; the status check
+/// (`probe_session`) must not pop a window: headless, or off-screen when a service refuses headless.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Normal,
+    ProbeHeadless,
+    ProbeOffscreen,
 }
 
 enum Msg {
@@ -288,6 +303,20 @@ impl BrowserBridge {
             _ = cancel.cancelled() => return Err(BrowserError::Cancelled),
             g = self.inner.lock() => g,
         };
+        self.exec(&mut guard, method, params, cancel, timeout, Mode::Normal)
+            .await
+    }
+
+    /// One request on the connection held by the caller (spawning it if needed).
+    async fn exec(
+        &self,
+        guard: &mut Option<Conn>,
+        method: &str,
+        params: Value,
+        cancel: &CancellationToken,
+        timeout: Duration,
+        mode: Mode,
+    ) -> Result<Value, BrowserError> {
         if self.login_open() {
             return Err(BrowserError::LoginOpen);
         }
@@ -306,7 +335,7 @@ impl BrowserBridge {
                 *guard = None; // the process died: restart transparently
             }
             if guard.is_none() {
-                let conn = self.spawn()?;
+                let conn = self.spawn(mode)?;
                 *guard = Some(conn);
                 let ready = {
                     let c = guard.as_mut().expect("just set");
@@ -371,6 +400,39 @@ impl BrowserBridge {
         }
     }
 
+    /// Status check for one web account (`session_probe`, see PROTOCOL.md): starts a short-lived
+    /// sidecar on the dedicated profile, asks it to visit `url` once and closes it again.
+    ///
+    /// Refuses while the login window is open (profile locked) or a request is in flight.
+    /// An idle sidecar is closed first: it would hold the profile. WhatsApp Web refuses headless
+    /// browsers, so that one runs headed but off-screen and minimized (`--offscreen`); the rest
+    /// run headless. Stop (S12) kills it like any other sidecar.
+    pub async fn probe_session(&self, url: &str, kind: &str) -> Result<Value, BrowserError> {
+        if self.login_open() {
+            return Err(BrowserError::LoginOpen);
+        }
+        let mut guard = self.inner.try_lock().map_err(|_| BrowserError::InUse)?;
+        close_conn(&mut guard).await;
+        let mode = if kind == "whatsapp" {
+            Mode::ProbeOffscreen
+        } else {
+            Mode::ProbeHeadless
+        };
+        let token = self.stop_token();
+        let r = self
+            .exec(
+                &mut guard,
+                "session_probe",
+                json!({"url": url, "kind": kind}),
+                &token,
+                Duration::from_secs(50),
+                mode,
+            )
+            .await;
+        close_conn(&mut guard).await;
+        r
+    }
+
     /// Asks the sidecar to close the browser, then makes sure the tree is gone.
     pub async fn close(&self) {
         let mut guard = self.inner.lock().await;
@@ -392,7 +454,7 @@ impl BrowserBridge {
         ))
     }
 
-    fn spawn(&self) -> Result<Conn, BrowserError> {
+    fn spawn(&self, mode: Mode) -> Result<Conn, BrowserError> {
         let sidecar = self.resolve_sidecar()?;
         let node = resolve_node(
             self.config.node.clone(),
@@ -410,8 +472,10 @@ impl BrowserBridge {
             .arg(&self.config.profile_dir)
             .arg("--downloads")
             .arg(&self.config.downloads_dir);
-        if self.config.headless {
+        if self.config.headless || mode == Mode::ProbeHeadless {
             cmd.arg("--headless");
+        } else if mode == Mode::ProbeOffscreen {
+            cmd.arg("--offscreen");
         }
         cmd.envs(self.config.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
@@ -506,10 +570,13 @@ impl BrowserBridge {
             None => "https://accounts.google.com".to_string(),
         };
         let mut guard = self.inner.lock().await;
-        if self.login_open() {
-            return Ok(());
+        // Edge runs one process per profile: launching it again with the same profile only
+        // hands the URL to the window that is already open (and exits), so the user lands on
+        // the service they clicked. The tracked child stays the first one.
+        let already_open = self.login_open();
+        if !already_open {
+            close_conn(&mut guard).await;
         }
-        close_conn(&mut guard).await;
         let edge = match &self.config.edge_path {
             Some(p) => p.clone(),
             None => find_edge().ok_or_else(|| {
@@ -530,7 +597,9 @@ impl BrowserBridge {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| BrowserError::Spawn(e.to_string()))?;
-        *self.login.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+        if !already_open {
+            *self.login.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+        }
         Ok(())
     }
 }
