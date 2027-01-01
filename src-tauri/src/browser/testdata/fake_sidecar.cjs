@@ -11,6 +11,14 @@ const arg = (n) => args[args.indexOf(n) + 1];
 const downloads = arg('--downloads');
 const logFile = process.env.FAKE_LOG;
 if (process.env.FAKE_ARGV_LOG) fs.appendFileSync(process.env.FAKE_ARGV_LOG, JSON.stringify(args) + '\n');
+// Test-only: FAKE_LOCK_PID = a pid that "holds the profile" while alive (FAKE_LOCK_ALWAYS = always).
+// Like Edge on a locked profile, the launch fails: report it and exit without ever being ready.
+const lockPid = Number(process.env.FAKE_LOCK_PID || 0);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+if (process.env.FAKE_LOCK_ALWAYS || (lockPid && alive(lockPid))) {
+  process.stdout.write(JSON.stringify({ event: 'launch_failed', reason: process.env.FAKE_LOCK_REASON || 'profile_locked' }) + '\n');
+  process.exit(1);
+}
 const log = (m, p) => logFile && fs.appendFileSync(logFile, JSON.stringify({ m, p }) + '\n');
 
 const el = (ref, role, name, extra = {}) => ({

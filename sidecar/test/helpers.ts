@@ -48,13 +48,16 @@ export class Sidecar {
   lines: Msg[] = [];
   raw: string[] = [];
   exit: Promise<number | null>;
-  profile = fs.mkdtempSync(path.join(os.tmpdir(), 'farrx-prof-'));
+  profile: string;
+  private ownsProfile: boolean;
   downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'farrx-dl-'));
   private waiters: Array<() => void> = [];
   private nextId = 1;
   stderr = '';
 
-  constructor() {
+  constructor(profile?: string) {
+    this.ownsProfile = !profile;
+    this.profile = profile ?? fs.mkdtempSync(path.join(os.tmpdir(), 'farrx-prof-'));
     this.proc = spawn(process.execPath, [path.join(here, '..', 'dist', 'index.js'), '--profile', this.profile, '--downloads', this.downloads, '--headless'], { stdio: 'pipe' });
     let buf = '';
     this.proc.stdout.on('data', (d: Buffer) => {
@@ -92,7 +95,7 @@ export class Sidecar {
 
   async stop() {
     if (this.proc.exitCode === null) { this.proc.stdin.end(); await Promise.race([this.exit, new Promise((r) => setTimeout(r, 15000))]); this.proc.kill(); }
-    fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 5 });
+    if (this.ownsProfile) fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 5 });
     fs.rmSync(this.downloads, { recursive: true, force: true, maxRetries: 5 });
   }
 }

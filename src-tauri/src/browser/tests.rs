@@ -520,3 +520,272 @@ async fn a_second_open_login_while_the_window_is_open_forwards_the_new_url() {
     assert!(b.login_open());
     b.close_login();
 }
+
+// ---------------------------------------------------------------- stale profile processes (S19, S29)
+
+/// A process that holds the profile the way a lingering Edge does: its command line carries
+/// `--user-data-dir=<dir>`. `cmd.exe` stands in for `msedge.exe` (see `BridgeConfig::edge_image`).
+pub(crate) fn spawn_holder(profile: &Path) -> std::process::Child {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("cmd.exe")
+        .arg("/c")
+        .raw_arg(format!(
+            "ping -n 60 127.0.0.1 >nul & rem \"--user-data-dir={}\"",
+            profile.display()
+        ))
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .unwrap()
+}
+
+/// Config where `cmd.exe` is the "Edge" image, so holders made by `spawn_holder` are targeted.
+fn holder_config(dir: &Path) -> (BridgeConfig, PathBuf) {
+    let (mut c, argv) = probe_config(dir);
+    c.edge_image = "cmd.exe".into();
+    c.release_grace = Duration::from_millis(300);
+    (c, argv)
+}
+
+async fn dead(child: &mut std::process::Child) -> bool {
+    for _ in 0..60 {
+        if child.try_wait().unwrap().is_some() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lingering_browser_on_the_profile_is_closed_before_the_probe_and_others_survive() {
+    let dir = Scratch::new();
+    let (mut c, _argv) = holder_config(&dir.0);
+    let mut stale = spawn_holder(&c.profile_dir);
+    // Another Edge profile (the user's own browser): must never be touched.
+    let mut other = spawn_holder(&dir.0.join("user-normal-profile"));
+    c.env.push(("FAKE_LOCK_PID".into(), stale.id().to_string()));
+    let b = BrowserBridge::new(c);
+    let r = b.probe_session("https://mail.google.com/", "google").await;
+    let stale_dead = dead(&mut stale).await;
+    let other_alive = other.try_wait().unwrap().is_none();
+    let _ = stale.kill();
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(r.is_ok(), "{r:?}");
+    assert!(stale_dead, "the lingering process must be closed");
+    assert!(other_alive, "a process of another profile must survive");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lingering_browser_is_closed_before_a_task_launches_the_sidecar() {
+    let dir = Scratch::new();
+    let (mut c, _argv) = holder_config(&dir.0);
+    let mut stale = spawn_holder(&c.profile_dir);
+    c.env.push(("FAKE_LOCK_PID".into(), stale.id().to_string()));
+    let b = BrowserBridge::new(c);
+    let r = b.call("ping", json!({}), &tok()).await;
+    let stale_dead = dead(&mut stale).await;
+    let _ = stale.kill();
+    b.close().await;
+    assert_eq!(r.unwrap()["version"], 1);
+    assert!(stale_dead);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn profile_processes_lists_only_the_farrx_profile() {
+    let dir = Scratch::new();
+    let (c, _) = holder_config(&dir.0);
+    let b = BrowserBridge::new(c.clone());
+    assert!(b.profile_processes().is_empty());
+    let mut mine = spawn_holder(&c.profile_dir);
+    let mut other = spawn_holder(&dir.0.join("other"));
+    // Same directory name as a prefix must not match either.
+    let mut prefixed = spawn_holder(&dir.0.join("profile-2"));
+    let mut found = vec![];
+    for _ in 0..40 {
+        found = b.profile_processes();
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = (mine.id(), other.id());
+    let ok = found == vec![mine.id()];
+    for c in [&mut mine, &mut other, &mut prefixed] {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    assert!(ok, "{found:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_that_stays_locked_gives_the_spanish_message_after_exactly_one_retry() {
+    let dir = Scratch::new();
+    let (mut c, argv) = holder_config(&dir.0);
+    c.env.push(("FAKE_LOCK_ALWAYS".into(), "1".into()));
+    let b = BrowserBridge::new(c);
+    let e = b
+        .probe_session("https://mail.google.com/", "google")
+        .await
+        .unwrap_err();
+    assert_eq!(e, BrowserError::ProfileLocked);
+    assert_eq!(
+        e.to_string(),
+        "El perfil de navegador de Farrx está en uso por otra ventana de Edge. Ciérrala y vuelve a intentarlo."
+    );
+    assert_eq!(argv_of(&argv).len(), 2, "one launch plus exactly one retry");
+    assert_eq!(b.pid().await, None);
+    // "Verificar" again works once the profile is free: the next attempt starts clean.
+    let e2 = b.call("ping", json!({}), &tok()).await.unwrap_err();
+    assert_eq!(e2, BrowserError::ProfileLocked);
+    assert_eq!(argv_of(&argv).len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_launch_failures_keep_their_message_and_are_not_retried() {
+    let dir = Scratch::new();
+    let (mut c, argv) = holder_config(&dir.0);
+    c.env.push(("FAKE_LOCK_ALWAYS".into(), "1".into()));
+    c.env.push(("FAKE_LOCK_REASON".into(), "other".into()));
+    let b = BrowserBridge::new(c);
+    let e = b
+        .probe_session("https://mail.google.com/", "google")
+        .await
+        .unwrap_err();
+    assert_eq!(e, BrowserError::Closed);
+    assert_eq!(e.to_string(), "El navegador se cerró de forma inesperada.");
+    assert_eq!(argv_of(&argv).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_login_window_releases_the_lingering_profile_and_opens_at_the_service_without_lingering_flags(
+) {
+    let dir = Scratch::new();
+    let out = dir.0.join("edge-args.txt");
+    let (mut c, _argv) = holder_config(&dir.0);
+    c.edge_path = Some(testdata("fake_edge.cmd"));
+    c.env
+        .push(("FAKE_EDGE_OUT".into(), out.display().to_string()));
+    let mut stale = spawn_holder(&c.profile_dir);
+    let mut other = spawn_holder(&dir.0.join("user-normal-profile"));
+    let b = BrowserBridge::new(c);
+    b.open_login(Some("https://app.asana.com/".into()))
+        .await
+        .unwrap();
+    assert!(
+        dead(&mut stale).await,
+        "stale instance must be closed first"
+    );
+    assert!(other.try_wait().unwrap().is_none());
+    assert!(b.login_open());
+    for _ in 0..60 {
+        if out.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let args = std::fs::read_to_string(&out).unwrap();
+    b.close_login();
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(args.contains("--no-first-run"), "{args}");
+    assert!(args.contains("--no-default-browser-check"), "{args}");
+    assert!(
+        args.trim_end().ends_with(" https://app.asana.com/"),
+        "{args}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tracked_login_window_is_not_released_when_another_service_is_opened() {
+    let dir = Scratch::new();
+    let out = dir.0.join("edge-args.txt");
+    let (mut c, _argv) = holder_config(&dir.0);
+    c.edge_path = Some(testdata("fake_edge.cmd"));
+    c.env
+        .push(("FAKE_EDGE_OUT".into(), out.display().to_string()));
+    let b = BrowserBridge::new(c);
+    b.open_login(Some("https://mail.google.com/".into()))
+        .await
+        .unwrap();
+    // The tracked fake Edge itself carries the profile in its command line.
+    for _ in 0..40 {
+        if !b.profile_processes().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let tracked = b.profile_processes();
+    assert!(!tracked.is_empty());
+    b.open_login(Some("https://app.asana.com/".into()))
+        .await
+        .unwrap();
+    assert!(b.login_open(), "forwarding keeps the tracked window");
+    assert!(
+        tracked.iter().all(|p| alive(*p)),
+        "the tracked window must not be closed"
+    );
+    b.close_login();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_login_job_is_terminated_once_its_window_is_gone_for_the_grace_time() {
+    use std::sync::atomic::{AtomicBool, Ordering as O};
+    let dir = Scratch::new();
+    let (mut c, _argv) = holder_config(&dir.0);
+    c.edge_path = Some(testdata("fake_edge.cmd"));
+    let visible = Arc::new(AtomicBool::new(true));
+    let v = visible.clone();
+    c.window_probe = Some(Arc::new(move |_| v.load(O::SeqCst)));
+    c.login_gone_grace = Duration::from_millis(500);
+    let b = BrowserBridge::new(c);
+    b.open_login(Some("https://mail.google.com/".into()))
+        .await
+        .unwrap();
+    for _ in 0..40 {
+        if !b.profile_processes().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pids = b.profile_processes();
+    assert!(!pids.is_empty());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(b.login_open(), "a visible window keeps the login open");
+
+    visible.store(false, O::SeqCst);
+    let mut closed = false;
+    for _ in 0..60 {
+        if !b.login_open() {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(closed, "no window left: the job must be terminated");
+    for p in pids {
+        assert!(gone(p).await, "pid {p} must be gone with the job");
+    }
+    assert!(b.profile_processes().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_flicker_shorter_than_the_grace_does_not_close_the_login() {
+    use std::sync::atomic::{AtomicBool, Ordering as O};
+    let dir = Scratch::new();
+    let (mut c, _argv) = holder_config(&dir.0);
+    c.edge_path = Some(testdata("fake_edge.cmd"));
+    let visible = Arc::new(AtomicBool::new(true));
+    let v = visible.clone();
+    c.window_probe = Some(Arc::new(move |_| v.load(O::SeqCst)));
+    c.login_gone_grace = Duration::from_millis(1500);
+    let b = BrowserBridge::new(c);
+    b.open_login(None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    visible.store(false, O::SeqCst);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    visible.store(true, O::SeqCst);
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    assert!(b.login_open());
+    b.close_login();
+}

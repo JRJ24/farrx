@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::browser::tests::{fake_config, testdata, Scratch};
-use crate::browser::{BrowserBridge, LOGIN_OPEN_MESSAGE};
+use crate::browser::{BridgeConfig, BrowserBridge, LOGIN_OPEN_MESSAGE, PROFILE_LOCKED_MESSAGE};
 use crate::storage::{open_memory, SettingsRepo, WebAccountsRepo};
 
 const S5: &str = "Las compras, los pagos y las operaciones bancarias están bloqueados.";
@@ -24,6 +24,10 @@ struct Env {
 }
 
 fn setup(extra: Vec<(&str, String)>) -> Env {
+    setup_with(extra, |_| {})
+}
+
+fn setup_with(extra: Vec<(&str, String)>, tweak: impl FnOnce(&mut BridgeConfig)) -> Env {
     let dir = Scratch::new();
     let edge_out = dir.0.join("edge-args.txt");
     let probe_log = dir.0.join("probe.log");
@@ -37,6 +41,7 @@ fn setup(extra: Vec<(&str, String)>) -> Env {
     ];
     c.env
         .extend(extra.into_iter().map(|(k, v)| (k.to_string(), v)));
+    tweak(&mut c);
     let bridge = BrowserBridge::new(c);
     let db = open_memory().unwrap();
     let settings = SettingsRepo::new(db.clone());
@@ -680,4 +685,47 @@ async fn removing_an_account_forgets_its_status() {
     assert_eq!(again.status, "unverified");
     assert!(again.checked_at.is_none());
     let _ = &e.argv_log;
+}
+
+// ---------------------------------------------------------------- lingering Edge (S19, S29 bug)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_login_window_terminates_edge_and_reports_the_service_to_verify() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let visible = Arc::new(AtomicBool::new(true));
+    let v = visible.clone();
+    let e = setup_with(vec![], move |c| {
+        c.edge_image = "cmd.exe".into();
+        c.login_gone_grace = Duration::from_millis(400);
+        c.window_probe = Some(Arc::new(move |_| v.load(Ordering::SeqCst)));
+    });
+    e.svc.open_login("gmail").await.unwrap();
+    let svc = e.svc.clone();
+    let watcher = tokio::spawn(async move { svc.watch_login().await });
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(!watcher.is_finished(), "window still visible");
+    visible.store(false, Ordering::SeqCst);
+    let ids = tokio::time::timeout(Duration::from_secs(10), watcher)
+        .await
+        .expect("login-closed must fire once the window is gone")
+        .unwrap();
+    assert_eq!(ids, vec!["gmail".to_string()]);
+    assert!(!e.bridge.login_open());
+    assert!(e.bridge.profile_processes().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_profile_shows_the_spanish_message_on_the_card_and_verify_works_again_after() {
+    let e = setup(vec![("FAKE_LOCK_ALWAYS", "1".into())]);
+    let v = e.svc.verify("gmail", false).await.unwrap();
+    assert_eq!(v.status, "error");
+    assert_eq!(
+        v.detail.as_deref(),
+        Some("El perfil de navegador de Farrx está en uso por otra ventana de Edge. Ciérrala y vuelve a intentarlo.")
+    );
+    assert_eq!(v.detail.as_deref(), Some(PROFILE_LOCKED_MESSAGE));
+    // Retry ("Verificar" again) goes through the same path and is not blocked by the error.
+    let v = e.svc.verify("gmail", false).await.unwrap();
+    assert_eq!(v.status, "error");
+    assert_eq!(v.detail.as_deref(), Some(PROFILE_LOCKED_MESSAGE));
 }

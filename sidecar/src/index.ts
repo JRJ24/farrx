@@ -47,6 +47,11 @@ function mapError(e: unknown): ProtoError {
   return new ProtoError('internal', `Error interno: ${m.split('\n')[0]}`);
 }
 
+/** Did Edge refuse to start because another instance holds the profile? (exit code 21) */
+export function isProfileLocked(message: string): boolean {
+  return /exitCode=21\b/.test(message);
+}
+
 async function ensurePage(): Promise<Page> {
   if (browserDead) fail('browser_closed', 'El navegador se cerró.');
   const pages = ctx.pages();
@@ -269,7 +274,12 @@ async function main() {
       ...(args.offscreen ? { args: ['--window-position=-32000,-32000', '--window-size=800,600', '--start-minimized'] } : {}),
     });
   } catch (e) {
-    log('No se pudo iniciar Edge:', e instanceof Error ? e.message : String(e));
+    const msg = e instanceof Error ? e.message : String(e);
+    log('No se pudo iniciar Edge:', msg);
+    // Edge exits with code 21 (content::RESULT_CODE_PROFILE_IN_USE) when another instance owns the
+    // profile; Playwright logs it as `<process did exit: exitCode=21, …>`. Tell the Rust core so it
+    // can free the profile and retry (PROTOCOL.md, `launch_failed`).
+    if (isProfileLocked(msg)) send({ event: 'launch_failed', reason: 'profile_locked' });
     process.exit(1);
   }
   ctx.on('page', (p) => { active = p; });

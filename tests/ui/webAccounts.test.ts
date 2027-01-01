@@ -36,6 +36,16 @@ describe('status labels', () => {
       'No se pudo verificar: La página tardó demasiado en cargar.',
     );
     expect(statusLabel(acct({ status: 'error', detail: null }))).toBe('No se pudo verificar');
+    expect(
+      statusLabel(
+        acct({
+          status: 'error',
+          detail: 'El perfil de navegador de Farrx está en uso por otra ventana de Edge. Ciérrala y vuelve a intentarlo.',
+        }),
+      ),
+    ).toBe(
+      'No se pudo verificar: El perfil de navegador de Farrx está en uso por otra ventana de Edge. Ciérrala y vuelve a intentarlo.',
+    );
   });
 
   it('has a tone per status', () => {

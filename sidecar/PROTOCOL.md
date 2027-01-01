@@ -25,6 +25,7 @@ Newline-delimited JSON (one object per line), UTF-8, over stdin/stdout. stderr i
 - **Success** (sidecar → Rust): `{"id": 7, "ok": true, "result": {...}}`
 - **Error** (sidecar → Rust): `{"id": 7, "ok": false, "error": {"code": "not_found", "message": "Spanish text"}}`
 - **Ready** (sent once at startup, before any request): `{"event": "ready", "version": 1}`
+- **Launch failed** (sent at most once, instead of `ready`, right before the process exits with code 1): `{"event": "launch_failed", "reason": "profile_locked"}`. Sent only when Edge refused to start because another Edge instance holds the profile (Edge exit code 21, `RESULT_CODE_PROFILE_IN_USE`). Any other launch failure exits 1 with no event. The Rust core then frees the profile (`release_profile`) and retries the launch **once**; if it fails again it shows: «El perfil de navegador de Farrx está en uso por otra ventana de Edge. Ciérrala y vuelve a intentarlo.»
 
 Error codes: `bad_request`, `not_found` (element ref unknown or stale), `forbidden` (password or 2FA field, non-http URL), `timeout`, `navigation_failed`, `browser_closed`, `internal`.
 
@@ -130,3 +131,4 @@ Hardening contracts the Rust core relies on:
 - **Idle:** the Rust core sends `close` after 5 minutes without requests.
 - **Stop:** the Rust core kills the whole process tree with a Job Object.
 - **Single instance:** one sidecar per app. The profile directory is locked while Edge runs, so the manual-login window (plain `msedge.exe --user-data-dir=<profile>`, no automation) and the sidecar never run at the same time.
+- **Lingering Edge:** Edge can keep running in the background after its last window is closed and then still owns the profile. Before every sidecar launch, and before every new login window, the Rust core finds the `msedge.exe` processes whose `--user-data-dir` is exactly the Farrx profile (never the user's normal Edge), asks their windows to close (`WM_CLOSE`), waits up to 5 s and terminates what is left. The login window is launched with `--no-first-run --no-default-browser-check` inside a Job Object; when it has had no visible top-level window for about 2 s the job is terminated so the profile is released.
