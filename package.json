@@ -1,7 +1,7 @@
 {
   "name": "farrx",
   "productName": "Farrx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Asistente personal de escritorio para Windows 11",
   "private": true,
   "license": "UNLICENSED",
